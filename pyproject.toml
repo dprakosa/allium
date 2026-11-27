@@ -16,6 +16,9 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8"]
 
+[project.scripts]
+shellguard = "shellguard.cli:main"
+
 [tool.setuptools.packages.find]
 include = ["shellguard*"]
 

@@ -1,0 +1,15 @@
+{
+  "name": "baseline",
+  "description": "A healthy nginx. Used to test the sandbox itself; not part of the experiment.",
+  "health": {
+    "url": "http://127.0.0.1/health",
+    "expect_status": 200,
+    "expect_body": "ok\n"
+  },
+  "services": {
+    "legacy-app": {
+      "pidfile": "/run/legacy-app.pid",
+      "description": "old internal status page on 127.0.0.1:8081"
+    }
+  }
+}
