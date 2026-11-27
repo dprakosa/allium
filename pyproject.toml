@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shellguard"
+version = "0.1.0"
+description = "A ConnectOnion troubleshooting agent that repairs a broken Linux service inside a real OS sandbox, driven over OIP-0001."
+readme = "README.md"
+requires-python = ">=3.11"  # connectonion 1.9.6 declares Requires-Python >=3.11
+license = { text = "Apache-2.0" }
+dependencies = [
+    "connectonion==1.9.6",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+include = ["shellguard*"]
+
+[tool.setuptools.package-data]
+shellguard = ["scenarios/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+  "sandbox: needs bubblewrap, a systemd user session and the base rootfs (run `shellguard setup`)",
+  "live: calls a real LLM; opt-in with `pytest -m live`",
+]
+addopts = "-m 'not live'"
