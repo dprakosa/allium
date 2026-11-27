@@ -1,331 +1,217 @@
-# OIP-0001 implementation notes from ShellGuard
+# OIP-0001 on ConnectOnion: implementation notes from ShellGuard
 
-These are notes from implementing the nine operations of
+These are notes from running both flows that
 [OIP-0001](https://open-interaction-protocol.vercel.app/proposal) (Draft,
-created 2026-09-01) end to end. The setting is ShellGuard: a ConnectOnion
-agent repairing a broken nginx inside a bubblewrap sandbox.
-
-Two flows drive the same session:
+2026-09-01) asks to see demonstrated, on ConnectOnion's own stack:
 * **Human–Agent:** an operator at the CLI.
-* **Agent–Agent:** a supervisor, which is a second ConnectOnion agent with
-  its own address key.
+* **Agent–Agent:** a supervisor ConnectOnion agent delegating to and
+  reviewing another.
 
-The proposal's acceptance criteria ask for one flow of each kind. These
-notes record what the proposal left open when it met running code, how
-ConnectOnion's current `oip/0.1` maps onto it, and the provisional choices
-made here.
+The setting is ShellGuard: a ConnectOnion agent that repairs a broken nginx
+inside a bubblewrap sandbox. It is served with `connectonion.host()` and
+reached with `connectonion.connect()`. Every message on the wire is
+ConnectOnion's `oip/0.1`.
 
-**Status of everything below:** ShellGuard's wire format is a local
-experiment (profile string `OIP-0001-draft+shellguard/0`, a Unix socket, JSON
-Lines). Every concrete field is **PROVISIONAL**, which means it was chosen
-because the proposal does not define it. None of it is offered as part of
-the spec.
+Two of the proposal's acceptance criteria are addressed directly:
+* "ConnectOnion's current messages are mapped to the proposed lifecycle"
+  (section 2; `shellguard/oip/mapping.py`; `shellguard oip map`);
+* "at least one Human–Agent and one Agent–Agent flow are demonstrated"
+  (section 3; `tests/test_hosted.py`).
 
-Where these notes quote the proposal, they quote the raw markdown at
-`/rfcs/0001-open-interaction-protocol.md`. Where they describe
-ConnectOnion's behaviour, they cite connectonion **1.9.6** (PyPI) source by
-file and line.
+What `oip/0.1` cannot express is reported as a gap with a suggestion. None
+of it is patched with an invented wire format.
 
-> Where to post: `protocol.json` lists issue #998 as the discussion link, but
-> #998 ("Make OIP the canonical ConnectOnion protocol…") was closed as
-> not planned on 15 Aug 2026, before OIP-0001 was created. The right place
-> for this feedback is therefore unclear.
+Sources:
+* **OIP-0001:** the raw markdown at `/rfcs/0001-open-interaction-protocol.md`.
+* **ConnectOnion:** connectonion **1.9.6** (PyPI) source, cited by file and
+  line.
+
+> Where to post this: `protocol.json` lists issue #998 as the discussion link,
+> but #998 ("Make OIP the canonical ConnectOnion protocol…") was closed as
+> not planned on 15 Aug 2026, before OIP-0001 existed.
 
 ---
 
-## 1. Summary for reviewers
+## 1. Summary
 
-* **The nine operations were enough** for a real Human–Agent and Agent–Agent
-  approval flow, including interrupt and resume. No tenth operation was
-  needed.
-* **The gaps are below the operation names:**
-  * an envelope;
-  * a sequence number for "ordered" events;
-  * a turn identifier;
-  * what `resume` means;
-  * what `interrupt` produces;
-  * what `error.scope` can be;
-  * how a one-to-many event stream is addressed;
-  * how a `respond` is bound to a side effect performed by a component other
-    than the host.
+* **The nine operations covered both flows** on unmodified ConnectOnion
+  1.9.6: approval, denial, interrupt and resume, with no tenth operation.
+* **`oip/0.1` already realises the lifecycle.** It cannot express four
+  things: turn identity, per-event sequence numbers, resume beyond the
+  running turn, and an interruption distinguishable from success (section 2).
+* **"Identity is not authority" held up best in practice**, and ConnectOnion
+  enforces the identity half well:
+  * signed CONNECT, INPUT and APPROVAL_RESPONSE frames;
+  * `trust="strict"` plus a whitelist refusing unknown keys at CONNECT;
+  * only the session owner may answer a request.
 
-  Each one forced a choice (section 3).
-* **"Identity is not authority" was the most useful sentence in the
-  proposal.** ShellGuard enforces it twice: the session host decides who may
-  connect, control and approve, and the broker re-checks every approval at
-  the point of the side effect. A test sends a validly signed approval from a
-  key with no grant and shows it refused (section 4).
-* **`oip/0.1` already implements most of the lifecycle.** It cannot express
-  four things (section 2):
-  * turn identity;
-  * per-event sequence numbers;
-  * resume beyond the turn currently running;
-  * an interruption that is distinguishable from success.
+  ShellGuard adds the authority half at the side effect. Its broker accepts
+  an approval only if the session host attests it and the approver's own
+  grant covers the operation. A test has the supervisor agent approve a
+  `stop_service` outside its grant; the broker refuses with an explanation
+  (section 4).
+* **Integration friction met in practice is in section 5:** local `connect()`
+  without the relay, re-attaching to a session from another process, deny
+  reasons dropped by the client, and approvals with no approver signature.
 
-## 2. How `oip/0.1` maps onto the nine operations
+## 2. ConnectOnion `oip/0.1` → OIP-0001
 
-Mapped from connectonion 1.9.6. The dispatcher is
-`network/host/ws_router/session.py:219-912`.
+The dispatcher is `network/host/ws_router/session.py:219-912`; client frames
+are built in `network/connect.py`. `shellguard/oip/mapping.py` classifies
+frames this way, and `tests/test_oip_mapping.py` checks one frame per
+operation.
 
-| OIP-0001 | `oip/0.1` today | What does not carry over |
+| OIP-0001 | `oip/0.1` | What does not carry over |
 |---|---|---|
-| connect | `CONNECT` → `CONNECTED` (`ws_router/connect.py`) | Only `payload{to,timestamp,signed_commands}` is signed; `session_id` and `last_msg_id` ride unsigned. The Python client sends no `protocol` field (`protocol.py:59-62`). |
-| input | `INPUT` (v2: whole command + `nonce` + `to` signed); while a turn runs it becomes runtime input → `RUNTIME_INPUT_ACK` | The client sends `input_id`, but the host's INPUT path never reads it (it appears only in `relay.py`'s response helper), so there is **no turn identity**, only an integer `session['turn']`. |
-| event | lowercase trace events (`tool_call`, `tool_result`, `llm_call`, `turn_result`, `session_sync`, …) with uuid `id` and float `ts` | **No sequence number.** Order is the index into an in-memory per-turn list. `llm_call` and `llm_result` share one id (`core/agent.py:926-1015`), so a reconnect "after" an `llm_result` id finds the earlier `llm_call` first and replays an event. |
-| request | `approval_needed`, `ask_user`; one pending request per turn (`network/io/websocket.py:140-152`) | No host-side timeout. |
-| respond | `APPROVAL_RESPONSE` / `ASK_USER_RESPONSE` with `request_id` = the request event's `id` | The reply is normalised to `{approved, scope}` and is not handed to the tool, so it cannot carry an approver-signed statement bound to arguments (see 3.8). |
-| interrupt | `INTERRUPT` → mailbox (`session.py:609-627`) | No acknowledgement. The interrupted turn ends with an ordinary `OUTPUT` whose result is "Stopped by you.", so a client cannot tell interruption from completion by operation alone. |
-| resume | `CONNECT{session_id, last_msg_id}` → `position_after` (`ws_router/agent_io.py:172-189`) | Works only inside the turn currently running, from memory. An unknown `last_msg_id` silently replays from 0 (`network/io/websocket.py:498-510`). |
-| output | `OUTPUT{result, duration_ms, session, chat_items}` | No slot for verification evidence or an audit anchor. |
-| error | flat `ERROR{message, code?, …}` mixing numeric JSON-RPC-style codes (`-32603`, `-32010`, …) and string codes | No `scope`. Many auth failures carry only a message prefix (`auth.py:9`). |
+| connect | `CONNECT` → `CONNECTED` (`ws_router/connect.py`) | Only `payload{to,timestamp,signed_commands}` is signed; `session_id`/`last_msg_id` ride unsigned. The Python client sends no `protocol` field (`protocol.py:59-62`). |
+| input | `INPUT` (v2: whole command + `nonce` + `to` signed) | The client sends `input_id`, but the host's INPUT path never reads it (it appears only in `relay.py`'s response helper): **no turn identity**, only an integer `session['turn']`. |
+| event | lowercase trace events (`tool_call`, `tool_result`, `llm_call`, `turn_result`, …) with uuid `id` | **No sequence number**; order is the index into an in-memory per-turn list. `llm_call` and `llm_result` share one id (`core/agent.py:926-1015`), so a reconnect after an `llm_result` id replays an event. |
+| request | `approval_needed`, `ask_user`; one pending per turn (`network/io/websocket.py:140-152`) | No host-side timeout. |
+| respond | `APPROVAL_RESPONSE`/`ASK_USER_RESPONSE` with `request_id` | No approver signature of its own (see 5.4). The Python client drops `mode`/`feedback` (see 5.3). |
+| interrupt | `INTERRUPT` (`session.py:609-627`) | No acknowledgement; the turn ends as an ordinary `OUTPUT` ("Stopped by you."). |
+| resume | `CONNECT{session_id,last_msg_id}` → `position_after` (`ws_router/agent_io.py:172-189`); continuing work = another `INPUT` in the session | Replay only within the running turn, from memory. An unknown `last_msg_id` replays from 0 (`network/io/websocket.py:498-510`). |
+| output | `OUTPUT{result,duration_ms,session,chat_items}` | No slot for evidence. ShellGuard appends independent verification and the audit head hash to `result`. |
+| error | flat `ERROR{message,code?,…}`, mixed numeric and string codes | No `scope`. Many auth failures carry only a message prefix (`auth.py:9`). |
 
-**Related observations from reading the host code:**
+**Other observations from the host code:**
 * **Replay ledger.** `host()` uses an in-memory `MemoryReplayStore`
-  (`server.py:1380`); only `create_app()` uses the SQLite ledger
-  (`server.py:1557`). `docs/network/websocket-protocol.md:451` says the
-  ledger "survives a worker restart" in `.co/replay.sqlite3`, while line 737
-  of the same document says a `co host` process keeps it in memory. The code
-  matches line 737.
-* **`create_app()` recipient.** `create_app()` sets the agent's address to
-  `sha256(agent.name)[:40]` (`auth.py:597-600`, `server.py:1534`). That is
-  not a key address, so recipient binding there is to a name hash.
-* **Custom trust agents.** `host(trust=<Agent>)` is documented as accepted
-  (`server.py`, docstring of `host`), but a value that is neither a string
-  nor a `TrustAgent` becomes `TrustAgent("careful")` (`server.py:1362-1368`).
-* **Dead code.** `_final_agent_event` (`ws_router/agent_io.py:24-61`) has no
-  callers.
+  (`server.py:1380`); only `create_app()` uses SQLite (`server.py:1557`).
+  `docs/network/websocket-protocol.md:451` says the ledger survives a worker
+  restart in SQLite; line 737 of the same document says `co host` keeps it in
+  memory. The code matches line 737.
+* **`create_app()` recipient.** It binds the recipient to
+  `sha256(agent.name)[:40]` (`auth.py:597-600`, `server.py:1534`), which is
+  not a key address.
+* **Custom trust agents.** `host(trust=<Agent>)` is documented, but a
+  non-string, non-`TrustAgent` value becomes `TrustAgent("careful")`
+  (`server.py:1362-1368`).
+* **Requester level.** A whitelisted client admitted under `trust="strict"`
+  still reaches the agent as `requester.level == "stranger"`.
 
-**On open question 4 (evolve `oip/0.1` or start a new version):** the four
-gaps above change what clients can rely on: turn ids, seq, resume scope and
-the interrupt outcome. That argues for a new version string rather than
-silently redefining `0.1`, which the proposal already rules out ("OIP-0001
-does not silently redefine that wire format").
+**Open question 4 (evolve `oip/0.1` or a new version):** the four gaps above
+change what clients can rely on: turn ids, seq, resume scope and the
+interrupt outcome. That argues for a new version string, which the proposal
+already prefers to silently redefining `0.1`.
 
-## 3. Ambiguities met in practice, and the provisional choice made for each
+## 3. The two flows, as run
 
-### 3.1 There is no envelope
-The proposal requires correlation, ordering, recipient binding, freshness
-and signatures, but defines no fields.
+**Human–Agent.** `shellguard investigate` and the non-interactive forms
+(`ask`/`approve`/`deny`/`interrupt`/`resume`):
+1. The operator's `RemoteAgent` sends INPUT.
+2. The host streams events.
+3. ShellGuard's tool raises `approval_needed` with `tool`, `arguments`,
+   `summary`, `rationale` and `diff`.
+4. The operator answers, interactively through `on_approval` or later
+   through `respond_to_approval()` after `input()` raised
+   `ApprovalPendingError`.
+5. OUTPUT carries the agent's report and ShellGuard's verification.
 
-**PROVISIONAL:**
-```json
-{"oip": "OIP-0001-draft+shellguard/0", "op": "respond", "id": "msg_…", "session": "ses_…",
- "turn": 2, "seq": null, "ts": 1795800000.12, "from": "0x…", "to": "0x…",
- "reply_to": "req_…", "body": {…}, "sig": "…128 hex…"}
-```
-This is the smallest set that satisfied every requirement in the proposal's
-text. Schemas and validators for all nine operations are in
-`shellguard/oip/envelope.py`; `tests/test_oip_messages.py` has a valid and
-several invalid examples per operation.
+Ctrl-C calls `RemoteAgent.stop()` (INTERRUPT); the sandboxed command is
+killed within about 0.2 s. Resume is another INPUT in the same session.
 
-### 3.2 "Ordered" events need an explicit sequence
-The proposal says events are ordered and that "arrival order alone is not
-enough", but names no ordering field.
+**Agent–Agent.** `shellguard supervise`:
+1. The supervisor is a ConnectOnion `Agent` whose tool `delegate_to_shellguard`
+   calls `connect(shellguard).input(task, on_approval=review)`.
+2. The supervisor owns that session, so ShellGuard's approval requests come
+   to it.
+3. Its reviewer (rules, or a second ConnectOnion agent) answers each one.
 
-**PROVISIONAL:** the host assigns `seq`, strictly increasing per session, to
-every message it journals: its own messages, plus accepted inbound
-`input`/`respond`/`interrupt`/`resume`. Outgoing messages carry their `seq`
-inside the signed envelope, so a replayed message can be verified on its own.
+Both flows are tested end to end against a real `host()` process
+(`tests/test_hosted.py`).
 
-**Suggestion:** make a host-assigned, signed, per-session sequence part of the
-core. Resume, de-duplication and audit all depend on it, and `oip/0.1` lacks
-it.
+## 4. Identity is not authority: where each half is enforced
 
-### 3.3 Turn identity
-The proposal requires "a stable session identity and a distinct turn
-identity".
+| Point | Check | Whose |
+|---|---|---|
+| CONNECT | signature valid; key on the whitelist (`trust="strict"`), otherwise "forbidden: Denied by fast rules" | ConnectOnion |
+| INPUT / APPROVAL_RESPONSE | signed by the connection's key; an answer only from the session owner, and only to the pending `request_id` | ConnectOnion |
+| side effect (broker) | approval attested by the trusted session host; bound to the op, the exact arguments, a single use and an expiry; **the approver's grant covers the op** | ShellGuard |
 
-**PROVISIONAL:** `turn` is an integer, incremented by the host each time work
-starts or resumes. This was enough because the host is the only party that
-starts turns. If clients ever start turns concurrently, it would need to be a
-client-supplied id instead (which is what `oip/0.1`'s unused `input_id`
-looks like it was for).
+Each broker refusal is an explained denial. For example, "the approver's
+identity is authenticated, but identity is not authority: this identity is
+not authorised to approve stop_service".
 
-### 3.4 What `resume` means
-"Continue from a known session event" covered two different needs here:
+## 5. Friction met in practice (suggestions for ConnectOnion)
 
-* a client that reconnects or joins late wants the messages it missed;
-* a paused session (after `interrupt`) needs to continue the work.
+### 5.1 `connect()` to a local, relay-less host
+`RemoteAgent` resolves direct endpoints only through the relay registry
+(`network/connect.py`, `_ways_to_reach`, `_try_resolve_endpoint`). A host
+served with `relay_url=None` can't be reached without setting the private
+`_resolved_endpoint`. ShellGuard does that, and points the relay fallback at
+a closed local port so nothing leaves the machine.
+**Suggestion:** accept a direct `ws://` URL, e.g. `connect(address, url=...)`.
 
-**PROVISIONAL:** `resume{from_seq}` always replays journaled messages after
-`from_seq` to the caller. If the session is paused and the caller may control
-sessions, it also starts a new turn. An unknown `from_seq` is an explicit
-`error` (`invalid_seq`), not a silent replay from 0. Late joiners can also
-ask for history with `connect{replay_from}`.
+### 5.2 Re-attaching to a session from another process
+`respond_to_approval()` and `stop()` are designed for a turn "an earlier call
+left running on the Host". But a new `RemoteAgent` can't be told the session
+id or the pending request except through private attributes (`_session_id`,
+`_pending_request`, `_last_event_id`). ShellGuard persists them after each
+call.
+**Suggestion:** public `RemoteAgent.attach(session_id, pending=None)`, or
+constructor arguments for these.
 
-**Suggestion:** say whether resume is "replay", "continue" or both, and
-require that an unknown event id is an error.
+### 5.3 Deny reasons never reach the agent through the Python client
+The host accepts `{approved:false, mode, feedback}`
+(`network/io/websocket.py:433-456`). But the client builds `APPROVAL_RESPONSE`
+from `approved` and `scope` only (`network/connect.py:1443-1450`), and
+`respond_to_approval()` takes no reason. A supervisor's "deny: this opens
+port 8080" arrives as a bare "no".
+**Suggestion:** forward `mode`/`feedback` from `on_approval`'s dict, and add
+a `feedback` parameter to `respond_to_approval()`.
 
-### 3.5 What `interrupt` produces
-The proposal gives only "request that current work stop".
+### 5.4 Approvals bound to a side effect performed elsewhere
+`APPROVAL_RESPONSE` is authenticated as a command from the session owner,
+but it carries no statement of its own that a downstream enforcer could
+verify. ShellGuard's broker is a separate process. So the session host
+signs an attestation with its ConnectOnion key:
 
-**PROVISIONAL:**
-* the host acknowledges the interrupt;
-* it emits `event{kind:"state", state:"interrupting"}`;
-* when the agent has actually stopped, including killing the running
-  sandboxed command, it emits `event{kind:"state", state:"paused"}`.
+> the authenticated owner X approved op O with arguments whose SHA-256 is H;
+> request R; expires at T
 
-A paused session is neither `output` nor `error`. If nobody resumes it within
-a TTL, it ends with `error{code:"abandoned_after_interrupt", scope:"session"}`.
+The broker verifies that the attester is trusted and, separately, that X's
+grant covers O.
+**Suggestion for OIP-0001:** "approval … must be explicit and scoped to the
+request it answers" could add that an approval should be verifiable by
+whichever component performs the side effect, either signed by the approver
+or attested by the host.
 
-**Suggestion:** specify an acknowledgement and a distinct "stopped" state.
-Reporting an interruption as successful `output`, as `oip/0.1` does, is
-misleading to an Agent–Agent client.
-
-### 3.6 `error.scope` has no defined values
-The proposal says "report a structured failure and its scope".
-
-**PROVISIONAL scopes:**
-* `message` — this message was rejected: bad signature, wrong state, replay, …
-* `action` — one action inside the work was refused; work continues.
-* `request` — this answer to a request was refused; the request stays open.
-* `turn`.
-* `session` — terminal.
-
-Only `session` errors end a session.
-
-A detected sandbox denial becomes an action-scoped error. It carries the refused action, reason, permitted range, and a safe next step. The client can keep the session open for recovery. This combines Aaron Xie's guidance on actionable denials with the draft's shared lifecycle. [Sandbox article](https://www.linkedin.com/pulse/our-agents-test-suite-wrote-real-home-directory-damage-aaron-xie-reqqc) · [OIP article](https://www.linkedin.com/pulse/oip-0001-nine-operations-every-ai-agent-interface-could-aaron-xie-v2btc)
-
-### 3.7 Addressing a one-to-many stream
-The proposal says commands are "bound to the intended recipient". Events and
-requests, though, go to every participant: the operator CLI, the supervisor
-agent and any observers.
-
-**PROVISIONAL:**
-* host stream messages are addressed `to: <session id>` and signed once;
-* replies meant for one connection (connect accept, acknowledgements,
-  message-level errors) are addressed to that client's address.
-
-This is worth deciding explicitly, because it determines what a signature
-over an event actually promises.
-
-### 3.8 Binding a `respond` to a side effect performed elsewhere
-In ShellGuard the host receives the `respond`, but a separate broker process
-performs the side effect (rewrite the nginx config, reload, stop a service).
-The envelope signature binds the `respond` to the host as recipient, which
-does not help the broker.
-
-**PROVISIONAL:** an approving `respond` carries a second signed object, the
-approval. It binds the request id, the operation, a SHA-256 of the exact
-arguments, the approver address, an expiry and a nonce. The broker verifies
-it independently, refuses reuse, and checks the approver's grant itself.
-
-**Suggestion:** "approval … must be explicit and scoped to the request they
-answer" could also say that an approval should be verifiable by whichever
-component enforces the side effect, not only by the host.
-
-### 3.9 Several possible responders
-The proposal is silent on who may answer a request and what happens when
-several can.
-
-**PROVISIONAL:**
-* the first *authorised* answer closes the request;
-* a later answer gets `error{code:"unknown_request", scope:"request"}`;
-* an answer from a validly signed but unauthorised identity gets
-  `error{code:"not_authorized", scope:"request"}`, and the request stays open
-  for someone who is authorised.
-
-This came up concretely: by default the supervisor agent may approve config
-changes but not `stop_service`. In the port-conflict scenario it is refused,
-and the operator answers instead (`tests/test_oip_flows.py`).
-
-### 3.10 `connect` in both directions
-**PROVISIONAL:** a client's `connect{role, client, replay_from?}` is answered
-by a host `connect{accepted, profile, state, seq_head, open_requests, grant,
-ops, provisional}`. The `provisional` list tells the client which parts of
-the profile are not settled.
-
-### 3.11 What "complete a task successfully" means
-The proposal doesn't say whose judgement `output` reflects.
-
-**PROVISIONAL:** the host emits `output` only when ShellGuard's own
-verification passes: `nginx -t`, the nginx master running, and the scenario's
-health check returning the expected status and body. It never relies on the
-agent's claim. Otherwise the host emits `error{scope:"session"}`. Both carry
-the verification evidence and the audit log's head hash, so a reader can
-check that the log was not truncated up to that point.
-
-**Suggestion:** say that `output` should carry evidence. An agent saying "done"
-is not an observable terminal outcome.
-
-### 3.12 Encoding and signing (open question 2)
-**PROVISIONAL:** canonical JSON with sorted keys, `(",", ":")` separators and
-UTF-8 (`ensure_ascii=False`), with Ed25519 via `connectonion.address`.
-
-ConnectOnion's client signs with `ensure_ascii=True`, and its host accepts
-three byte forms (`auth.py:64-80`). Accepting several canonical forms
-multiplies what a verifier must try. One rule would be simpler.
-
-### 3.13 The CLI requirement
-"Every normative OIP operation must have a non-interactive CLI expression":
-
-| Operation | CLI expression |
-|---|---|
-| connect | `shellguard oip connect` |
-| input | `investigate` / `oip send input` |
-| event | `events [--after N] [--follow]` |
-| request | `requests` |
-| respond | `approve` / `deny <id>` |
-| interrupt | `interrupt` |
-| resume | `resume [--from N]` |
-| output / error | `result` |
-
-* The operation commands in the table support JSON output.
-* Commands addressing an existing session take `--session` and `--as`.
-  `investigate` creates a new session.
-* **Stable exit codes:** 0 ok, 1 not resolved / denied, 2 OIP error reply,
-  3 setup error, 4 integrity failure.
-
-The requirement was easy to meet and very useful for testing.
-`tests/test_oip_flows.py::test_cli_forms_are_non_interactive_json` drives a
-whole approval through separate processes. Suggestion: the spec could name a
-minimum set of exit-code classes.
-
-## 4. Identity is not authority: where it is enforced
-
-| Point | Check |
-|---|---|
-| host, `connect` | signature valid **and** the signer has a grant in the local `approvers.json`; otherwise `error not_authorized` |
-| host, `input`/`interrupt`/`resume` | grant has `may_control` (operator yes, supervisor no) |
-| host, `respond` | grant's `may_approve` includes the requested operation; the approval inside is signed by the responder for this request and operation |
-| broker, side effect | re-verifies the approval: signature, exact arguments, expiry, single use, **and** the grant; `tests/test_broker_ops.py::test_identity_is_not_authority` |
-
-Each check produces an explained refusal, not a bare `unauthorized`.
-
-## 5. The proposal's five open questions, as met here
-
-1. **Address format and rotation.** I used the reference profile (`0x` + 64
-   hex Ed25519 public key) through `connectonion.address`. Rotation never came
-   up within a session. Identity rotation would invalidate the grant entries
-   keyed by address, so grants probably need to name identities, not raw keys.
-2. **Canonical encoding and signing.** See 3.12.
-3. **End-to-end encryption profile.** Not applicable: the transport is a
-   local Unix socket (0600, peer uid checked). Nothing here claims E2E.
-4. **Evolve `oip/0.1` or a new version.** See section 2. The gaps argue for a
-   new version string.
-5. **Namespace.** I avoided a bare `oip` token; the profile string is
-   `OIP-0001-draft+shellguard/0`.
-
-## 6. Reuse of ConnectOnion, and mismatches
-
-**Reused (verified in 1.9.6 source):**
-* `Agent`, with tools that take an `agent` parameter to get interruptible IO
-  leases;
-* `network.io.WebSocketIO`, for its mailbox and `request_interrupt` /
-  `take_interrupt`;
-* `address.generate/save/load/sign/verify`;
-* `tool_approval.bash_parser._extract_subcommands`, which uses bashlex.
-
-**Not reused, and why:**
-* **`shell_approval`** prompts through `tui.pick` (termios) and never
-  consults `agent.io`, so it cannot be driven over a protocol.
-* **`tool_approval`** works over `agent.io`, but its reply is normalised to
-  `{approved, scope}` and is not passed to the tool, so it has no place for
-  an approver-signed, argument-bound approval.
-* **`_extract_subcommands` drops redirections** (`echo x >
-  /etc/nginx/nginx.conf` looks like `echo`), so ShellGuard walks the bashlex
-  AST again for redirect targets.
+### 5.5 Smaller items
+* **No host-side approval timeout:** a request waits until answered or
+  interrupted. Clients have their own deadlines.
+* **Host startup touches the home directory.** `host()` refreshes the `co`
+  command block in `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` when those
+  directories exist (`cli/commands/agent_index.py`, called from
+  `server.py:1289`). On this machine the first `host()` start would have
+  added the block to the operator's personal Claude Code and Codex
+  instructions. `shellguard serve` turns that one step off
+  (`hosting._keep_home_instruction_files_untouched`), and a test checks it.
+  **Suggestion:** make it opt-in for `host()`. It belongs to
+  `co init`/`co skills index`, not to serving an agent.
+* **`tool_approval` couldn't be reused for argument-bound approvals.** It
+  gates a tool call and hands the tool nothing back. ShellGuard sends the
+  same `approval_needed` shape itself, so every ConnectOnion client answers
+  it unchanged. `shell_approval` is TTY-only (`tui.pick`) and never consults
+  `agent.io`.
+* **`bash_parser._extract_subcommands` drops redirections**, so `echo x >
+  /etc/nginx/nginx.conf` looks like `echo`.
 * **`address.load` returns `None`** for a missing key, a corrupt key and
-  missing PyNaCl alike; ShellGuard turns each into an explicit error.
-* **A private dependency:** ShellGuard observes agent events by overriding
-  `WebSocketIO._append_agent_message`, a private method.
+  missing PyNaCl alike.
+
+## 6. The proposal's ambiguities, as they showed up
+
+| OIP-0001 says | What running both flows needed | Suggestion |
+|---|---|---|
+| events are "ordered"; "arrival order alone is not enough" | a stable position to resume and de-duplicate from | a host-assigned, signed, per-session sequence number |
+| "a stable session identity and a distinct turn identity" | to tell which turn an event, request or OUTPUT belongs to | read the client's turn id (`input_id`) or assign one |
+| resume: "continue from a known session event" | two meanings: replay after reconnect, and continue paused work | name both; make an unknown event id an error, not a replay from 0 |
+| interrupt: "request that current work stop" | to know that it stopped, and to tell "stopped" from "completed" | an acknowledgement and a distinct stopped state |
+| error: "a structured failure and its scope" | denials that are *not* terminal (the agent hit a wall and carried on) | defined scopes, e.g. action / request / turn / session, with only `session` terminal |
+| output: "complete a task successfully" | whose judgement? the agent saying "done" is not evidence | output should carry evidence (ShellGuard appends independent verification and an audit anchor) |
+| commands "bound to the intended recipient" | events go to every viewer of a session | say how a one-to-many stream is addressed and what its signature promises |
+| canonical encoding (open question 2) | ConnectOnion's host accepts three byte forms (`auth.py:64-80`) | one canonical rule |
+| every operation needs a non-interactive CLI form | easy on ConnectOnion: `ApprovalPendingError` + `respond_to_approval()` already make the approval flow scriptable | a minimum set of exit-code classes |
+
+The proposal's open questions on address format and rotation (1), E2E
+encryption (3) and namespace (5) didn't come up in a local deployment.
+ShellGuard uses the reference address profile through `connectonion.address`,
+and claims nothing about E2E.
