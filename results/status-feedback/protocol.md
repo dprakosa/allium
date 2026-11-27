@@ -21,3 +21,16 @@ From the project root, after setup and OpenOnion authentication:
 ```
 
 The per-run CSV and Markdown report are generated in this directory. Raw logs, identifying keys, and session state stay under the ignored raw directory.
+
+## Re-run (`feedback-r2`)
+
+The first run (`feedback`) is superseded, because two defects in the harness affected it, both since fixed:
+
+- Run #8 was killed mid-trial by a concurrent test suite. `shellguard cleanup` stopped every ShellGuard unit, including live ones. Cleanup now touches only runs whose owning process is gone.
+- Run #3 recorded one EACCES from `find /` as a sandbox denial and showed it to the agent. The kernel-error tracer now reports only errors this sandbox produces.
+
+`feedback-r2` repeats the same protocol (seed 2, two repetitions, the same model and temperature) on the final code:
+
+```sh
+.venv/bin/shellguard experiment run --restrict-status --id feedback-r2 --out results/status-feedback --reps 2 --seed 2
+```
