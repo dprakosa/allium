@@ -204,6 +204,12 @@ Tests: `TestCompute`
 * If the host process is SIGKILLed, it cannot clean up. bwrap's
   `--die-with-parent` kills the environment at once, and `shellguard cleanup`
   removes the leftover run directory.
+* **Cleanup only touches dead runs.** Each run directory records its owner's
+  PID and kernel start time, so a recycled PID is not mistaken for the owner.
+  `shellguard cleanup` removes units and directories only for runs whose
+  owner is gone. The first version stopped every `shellguard-*` unit, and a
+  concurrent test run killed a live experiment run that way.
+  `test_cleanup_never_touches_a_live_run` covers this.
 * Every command and the environment also have hard `RuntimeMaxSec` ceilings,
   so nothing runs forever even if ShellGuard itself hangs.
 

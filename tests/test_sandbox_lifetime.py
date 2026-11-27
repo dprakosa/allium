@@ -87,6 +87,18 @@ def test_host_crash_kills_environment_and_cleanup_removes_residue(sandbox_ready)
     assert _gone(run_id, run_dir, pid) == []
 
 
+def test_cleanup_never_touches_a_live_run(sandbox_ready):
+    """`shellguard cleanup` (and this test suite) must not kill runs owned by a live process."""
+    env = Environment.create("baseline")
+    try:
+        removed = cleanup_stale()
+        assert not any(env.run_id in r for r in removed), removed
+        assert env.is_running()
+        assert env.exec("curl -s http://127.0.0.1/health").stdout == "ok\n"
+    finally:
+        env.teardown()
+
+
 def test_no_units_linger_after_oom_kill(sandbox_ready):
     env = Environment.create("baseline")
     run_id, run_dir, pid = env.run_id, env.run_dir, env.pid

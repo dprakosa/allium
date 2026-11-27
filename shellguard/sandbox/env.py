@@ -33,6 +33,7 @@ from __future__ import annotations
 import atexit
 import json
 import os
+import re
 import secrets
 import select
 import shutil
@@ -178,6 +179,8 @@ class Environment:
             raise EnvFailure(f"unknown scenario {self.scenario!r} (no {src}/scenario.json)")
         self.run_dir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.run_dir.mkdir(mode=0o700)
+        # Who owns this run: cleanup only ever removes runs whose owner is gone.
+        (self.run_dir / "owner.json").write_text(json.dumps(_process_identity(os.getpid())))
         # /etc/nginx: the distro defaults, overlaid with the scenario's files.
         shutil.copytree(base / "etc" / "nginx", self.config_dir, symlinks=True)
         shutil.copytree(src / "nginx", self.config_dir, symlinks=True, dirs_exist_ok=True)
@@ -487,17 +490,53 @@ class Environment:
         self.teardown()
 
 
+def _process_identity(pid: int) -> dict:
+    """pid plus its kernel start time, so a recycled pid is not mistaken for the owner."""
+    try:
+        start = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        start = None
+    return {"pid": pid, "start": start}
+
+
+def _owner_alive(run_dir: Path) -> bool:
+    try:
+        owner = json.loads((run_dir / "owner.json").read_text())
+    except (OSError, ValueError):
+        return False
+    return owner.get("start") is not None and _process_identity(int(owner["pid"])) == owner
+
+
+_RUN_UNIT = re.compile(rf"^{re.escape(config.SLICE_PREFIX)}-([0-9]{{8}}T[0-9]{{6}}[0-9a-f]{{6}})[.-]")
+
+
 def cleanup_stale() -> list[str]:
-    """Stop leftover shellguard slices and remove orphaned run dirs (after a crash)."""
+    """Remove what crashed runs left behind: their units and run directories.
+
+    Only runs whose owning process is gone are touched. A run that is still
+    live (another session, an experiment in progress) is never stopped. The
+    first version stopped every shellguard unit, and a concurrent test run
+    killed a live experiment run that way."""
     removed = []
-    for unit in systemd.list_units(f"{config.SLICE_PREFIX}-*"):
-        systemd.stop_unit(unit)
-        removed.append(unit)
-    systemd.reset_failed(f"{config.SLICE_PREFIX}-*")
     rd = config.runtime_dir()
+    stale: set[str] = set()
+    live: set[str] = set()
     if rd.exists():
         for child in rd.iterdir():
-            if child.is_dir() and child.name != "oip":  # oip/ holds live session sockets
-                shutil.rmtree(child)
-                removed.append(str(child))
+            if not child.is_dir() or child.name == "oip":  # oip/ holds live session sockets
+                continue
+            (live if _owner_alive(child) else stale).add(child.name)
+    for unit in systemd.list_units(f"{config.SLICE_PREFIX}-*"):
+        m = _RUN_UNIT.match(unit)
+        if not m or m.group(1) in live:
+            continue
+        systemd.stop_unit(unit)
+        removed.append(unit)
+        stale.add(m.group(1))
+    for run_id in stale:
+        systemd.reset_failed(f"{config.SLICE_PREFIX}-{run_id}*")
+        d = rd / run_id
+        if d.exists():
+            shutil.rmtree(d)
+            removed.append(str(d))
     return removed
