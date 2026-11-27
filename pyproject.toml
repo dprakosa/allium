@@ -11,6 +11,8 @@ requires-python = ">=3.11"  # connectonion 1.9.6 declares Requires-Python >=3.11
 license = { text = "Apache-2.0" }
 dependencies = [
     "connectonion==1.9.6",
+    "pyseccomp>=0.1.2",
+    "scipy>=1.17.1",
 ]
 
 [project.optional-dependencies]
