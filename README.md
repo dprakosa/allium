@@ -7,7 +7,7 @@ It diagnoses and repairs a broken Linux service inside a real OS sandbox, and
 asks a human or another agent before changing anything.
 
 [![CI](https://github.com/dprakosa/ShellGuard/actions/workflows/ci.yml/badge.svg)](https://github.com/dprakosa/ShellGuard/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/python-3.11%2B-blue)
+![Python](https://img.shields.io/badge/python-3.12%2B-blue)
 ![Platform](https://img.shields.io/badge/platform-Linux%20x86__64-lightgrey)
 ![Built with ConnectOnion](https://img.shields.io/badge/built%20with-ConnectOnion-6f42c1)
 ![License](https://img.shields.io/badge/license-Apache--2.0-green)
@@ -109,7 +109,7 @@ Verified: resolved  (audit head 3cff4655013d2850…)
 **Requirements:**
 - Linux x86_64 with bubblewrap, strace and libseccomp;
 - a systemd user session with cgroup v2 (`cpu memory pids` delegated);
-- Python 3.11+ and [uv](https://github.com/astral-sh/uv).
+- Python 3.12+ and [uv](https://github.com/astral-sh/uv).
 
 Developed on Ubuntu 26.04.
 
