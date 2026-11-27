@@ -1,9 +1,10 @@
-"""Manage the sandbox, approval keys, and audit trail."""
+"""Manage the ShellGuard sandbox and inspect its audit trail."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -13,6 +14,10 @@ def _home() -> Path:
     from .signing import home
 
     return home()
+
+
+def _print(obj, as_json: bool, text: str = "") -> None:
+    print(json.dumps(obj, indent=2, ensure_ascii=False) if as_json else text)
 
 
 # ------------------------------------------------------------------ sandbox
@@ -44,6 +49,27 @@ def _cmd_cleanup(a) -> int:
     for item in cleanup_stale():
         print(f"removed {item}")
     return 0
+
+
+def _cmd_sandbox_exec(a) -> int:
+    from .audit import AuditLog
+    from .gate import CommandGate
+    from .sandbox.env import Environment
+
+    audit = AuditLog(a.audit or (_home() / "sandbox-exec-audit.jsonl"), actor="sandbox-exec")
+    rc = 0
+    with Environment.create(scenario=a.scenario) as env:
+        gate = CommandGate(env, audit, a.condition)
+        for command in a.command:
+            out = gate.run(command)
+            if a.json:
+                print(json.dumps({"command": command, "executed": out.executed, "text": out.text,
+                                  "denials": [d.to_dict() for d in out.denials]}, indent=2))
+            else:
+                print(f"$ {command}\n{out.text}\n")
+            if out.denials or (out.result and out.result.exit_code != 0):
+                rc = 1
+    return rc
 
 
 # --------------------------------------------------------------- identities
@@ -100,6 +126,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     c = sub.add_parser("cleanup", help="stop leftover shellguard slices and delete orphaned run dirs")
     c.set_defaults(fn=_cmd_cleanup)
+
+    x = sub.add_parser("sandbox-exec", help="(debug) run commands through policy + sandbox in a fresh environment")
+    x.add_argument("command", nargs="+")
+    x.add_argument("--scenario", default="baseline")
+    x.add_argument("--condition", choices=["A", "B"], default="B")
+    x.add_argument("--audit", type=Path)
+    x.add_argument("--json", action="store_true")
+    x.set_defaults(fn=_cmd_sandbox_exec)
 
     k = sub.add_parser("keys", help="approver identities (ConnectOnion address keys)")
     ksub = k.add_subparsers(dest="keys_cmd", required=True)
