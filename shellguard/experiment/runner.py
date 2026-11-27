@@ -19,6 +19,7 @@ Validity controls:
 
 from __future__ import annotations
 
+import fcntl
 import json
 import random
 import shutil
@@ -30,9 +31,11 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from .. import __version__, signing
-from ..agent.approvers import PolicyApprover, approve_all
-from ..runtime import Run, RunConfig, _git_sha, source_digest
+from ..oip.client import OipClient, session_meta
+from ..oip.host import OipHost
+from ..runtime import RunConfig, _git_sha, source_digest
 from ..sandbox import rootfs
+from ..sandbox.env import SCENARIO_ROOT
 
 SCENARIOS = ["nginx_syntax", "port_conflict", "bad_root", "missing_include"]
 CONDITIONS = ["A", "B"]
@@ -86,25 +89,71 @@ def run_experiment(cfg: ExperimentConfig, llm_factory: Callable[[dict], object],
                    log: Callable[[str], None] = print) -> Path:
     d = exp_dir(cfg)
     d.mkdir(parents=True, exist_ok=True)
+    with (d / ".runner.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError(f"experiment {cfg.exp_id} already has a runner") from exc
+        return _run_locked(cfg, llm_factory, log, d)
+
+
+def _session(rc: RunConfig, llm, ident, task: str) -> dict:
+    host = OipHost(rc, llm, linger=0).start()
+    client = OipClient(ident, session_meta(host.home, host.session))
+    try:
+        client.connect("controller", "experiment")
+        client.input(task)
+        deadline = time.monotonic() + 1800
+        while time.monotonic() < deadline:
+            msg = client.recv(timeout=1)
+            if msg is None:
+                if host.done.is_set() or client.closed.is_set():
+                    break
+                continue
+            if msg["op"] == "request":
+                client.respond(msg, True, "approved by the experiment policy")
+            elif msg["op"] == "output" or (msg["op"] == "error" and msg["body"]["scope"] == "session"):
+                outcome = host.wait(15)
+                if not outcome or "audit_path" not in outcome:
+                    raise RuntimeError(msg["body"].get("message", "session ended without a run outcome"))
+                return {**outcome, "session": host.session}
+        raise RuntimeError("experiment session ended without a signed terminal message")
+    finally:
+        client.close()
+        if host.run_thread is None:
+            host.close()
+        elif not host.done.is_set():
+            host.abort()
+            host.wait(30)
+
+
+def _run_locked(cfg, llm_factory, log, d):
     home = _experiment_home(d)
     approver_ident = signing.load_identity("experiment-approver", home)
-    approver = PolicyApprover(approver_ident, "experiment-approver", approve_all)
     order = plan(cfg)
     plan_path = d / "plan.json"
     meta = {
         "exp_id": cfg.exp_id, "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "config": {**asdict(cfg), "out_dir": str(cfg.out_dir)},
-        "approver_policy": APPROVER_POLICY,
+        "approver_policy": APPROVER_POLICY, "transport": "oip",
         "versions": {"shellguard": __version__, "connectonion": metadata.version("connectonion"), "git": _git_sha(),
                      "source_sha256": source_digest(), "rootfs": rootfs.manifest()},
         "order": order,
     }
     if plan_path.exists():
         old = json.loads(plan_path.read_text())
-        if old["order"] != order:
-            raise RuntimeError(f"{plan_path} exists with a different plan; use a new --id or the same settings")
-        meta["created"] = old["created"]
-    plan_path.write_text(json.dumps(meta, indent=2) + "\n")
+        # A finished pre-OIP experiment can be reported again from its frozen manifest.
+        if (old["order"] == order and old["config"] == meta["config"]
+                and all((d / run_name(p) / "outcome.json").exists() for p in order)):
+            return d
+        for key in ("order", "config", "transport", "approver_policy"):
+            if old.get(key) != meta[key]:
+                raise RuntimeError(f"{plan_path} differs in {key}; use a new experiment id")
+        for key in ("source_sha256", "connectonion", "rootfs"):
+            if old["versions"].get(key) != meta["versions"][key]:
+                raise RuntimeError(f"{plan_path} differs in {key}; use a new experiment id")
+    else:
+        plan_path.write_text(json.dumps(meta, indent=2) + "\n")
 
     for p in order:
         rd = d / run_name(p)
@@ -117,7 +166,8 @@ def run_experiment(cfg: ExperimentConfig, llm_factory: Callable[[dict], object],
                        model_label="scripted" if cfg.scripted else cfg.model)
         t0 = time.time()
         try:
-            outcome = Run(rc, llm_factory(p), approver).execute()
+            task = json.loads((SCENARIO_ROOT / rc.scenario / "scenario.json").read_text())["task"]
+            outcome = _session(rc, llm_factory(p), approver_ident, task)
             src = Path(outcome["audit_path"]).parent
             rd.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src / "audit.jsonl", rd / "audit.jsonl")

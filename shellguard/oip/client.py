@@ -86,9 +86,10 @@ class OipClient:
     def close(self) -> None:
         if self.sock:
             try:
-                self.sock.close()
+                self.sock.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
+            self.sock.close()
 
     def send(self, op: str, body: dict, reply_to: Optional[str] = None) -> dict:
         msg = envelope.make(self.ident, op, session=self.session, to=self.host, body=body, reply_to=reply_to)

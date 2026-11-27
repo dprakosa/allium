@@ -114,6 +114,11 @@ def test_scripted_pipeline_end_to_end(tmp_path):
     readme.write_text("x\n<!-- RESULTS:START -->\nold\n<!-- RESULTS:END -->\ny\n")
     with pytest.raises(RuntimeError):
         write_report(exp, tmp_path, update_readme=readme)
+    from shellguard.audit import read
+    for path in exp.glob("*/audit.jsonl"):
+        records = list(read(path))
+        ops = {(r["kind"], r["data"]["msg"]["op"]) for r in records if r["kind"] in {"oip.in", "oip.out"}}
+        assert {("oip.in", "input"), ("oip.out", "request"), ("oip.in", "respond"), ("oip.out", "output")} <= ops
     # resuming skips finished runs
     calls = []
     run_experiment(cfg, lambda p: calls.append(p) or ScriptedLLM(script(p["scenario"])), log=lambda s: None)
