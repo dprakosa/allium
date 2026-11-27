@@ -29,7 +29,6 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Optional
 
 from ..audit import read
 
@@ -87,7 +86,7 @@ def capability_class(den: dict) -> str:
 
 def actions(records: list[dict]) -> list[dict]:
     acts: list[dict] = []
-    cur: Optional[dict] = None
+    cur: dict | None = None
     for r in records:
         k, d = r["kind"], r["data"]
         if k == "agent.tool_call":
@@ -129,7 +128,7 @@ def metrics(records: list[dict], outcome: dict) -> dict:
         if a["denials"]:
             denied_keys.add(a["key"])
 
-    recovered: dict[str, Optional[int]] = {}
+    recovered: dict[str, int | None] = {}
     for c, i in first_in_class.items():
         steps = None
         for later in acts[i + 1:]:

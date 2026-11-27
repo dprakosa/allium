@@ -13,7 +13,7 @@ from __future__ import annotations
 import sys
 import threading
 import time
-from typing import Optional, TextIO
+from typing import TextIO
 
 from .agent.approvers import TerminalApprover
 from .remote import parse_verification
@@ -74,16 +74,16 @@ def summarize(result: str, out: TextIO = sys.stdout) -> bool:
 
 
 def drive(remote, task: str, *, label: str = "operator", timeout: float = 900.0,
-          out: TextIO = sys.stdout, on_turn=None) -> Optional[str]:
+          out: TextIO = sys.stdout, on_turn=None) -> str | None:
     """Interactive loop: input, live progress, approvals at the terminal, Ctrl-C → stop, optional resume."""
     printer = Printer(out)
     approver = TerminalApprover(label, stdout=out)
-    prompt: Optional[str] = task
-    result: Optional[str] = None
+    prompt: str | None = task
+    result: str | None = None
     while prompt is not None:
         box: dict = {}
 
-        def work(p=prompt):
+        def work(p=prompt, box=box):
             try:
                 box["response"] = remote.input(p, timeout=timeout, on_approval=approver)
             except BaseException as e:  # surfaced below

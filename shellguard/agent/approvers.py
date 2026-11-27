@@ -16,7 +16,8 @@ host verified; in-process it is this approver's key.
 from __future__ import annotations
 
 import sys
-from typing import Callable, TextIO
+from collections.abc import Callable
+from typing import TextIO
 
 
 def approve(reason: str = "approved") -> dict:

@@ -8,7 +8,6 @@ import socket
 import subprocess
 import sys
 from pathlib import Path
-from typing import Optional
 
 from ..errors import ShellGuardError
 from ..sandbox.env import Environment, host_env
@@ -23,7 +22,7 @@ class BrokerClient:
         self.sock_path = Path(sock_path)
         self.timeout = timeout
 
-    def call(self, op: str, args: Optional[dict] = None, approval: Optional[dict] = None) -> dict:
+    def call(self, op: str, args: dict | None = None, approval: dict | None = None) -> dict:
         req = {"id": "brq_" + secrets.token_hex(6), "op": op, "args": args or {}, "approval": approval}
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(self.timeout)

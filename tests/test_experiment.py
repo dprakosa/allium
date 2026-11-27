@@ -130,9 +130,9 @@ def test_scripted_pipeline_end_to_end(tmp_path):
 @pytest.mark.sandbox
 def test_restricted_status_is_a_measured_exposure(tmp_path):
     from shellguard.agent.llm import ScriptedLLM
-    from shellguard.experiment.runner import ExperimentConfig, run_experiment
-    from shellguard.experiment.report import rows_for
     from shellguard.audit import read
+    from shellguard.experiment.report import rows_for
+    from shellguard.experiment.runner import ExperimentConfig, run_experiment
 
     cfg = ExperimentConfig(exp_id="feedback", reps=1, scenarios=["bad_root"],
                            out_dir=tmp_path, restrict_status=True, scripted=True)

@@ -41,8 +41,8 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional
 
 from .. import config
 from ..errors import EnvFailure, SandboxUnavailable
@@ -115,8 +115,8 @@ class Environment:
         self.slice = f"{config.SLICE_PREFIX}-{run_id}.slice"
         self.env_unit = f"{config.SLICE_PREFIX}-{run_id}-env.scope"
         self.run_dir = config.runtime_dir() / run_id
-        self.pid: Optional[int] = None
-        self._bwrap: Optional[subprocess.Popen] = None
+        self.pid: int | None = None
+        self._bwrap: subprocess.Popen | None = None
         self._counter = 0
         self._lock = threading.Lock()
         self._torn_down = False
@@ -145,7 +145,7 @@ class Environment:
         self._on_teardown.append(fn)
 
     @classmethod
-    def attach(cls, run_id: str, pid: int, scenario: str, cfg: Optional[config.SandboxConfig] = None) -> "Environment":
+    def attach(cls, run_id: str, pid: int, scenario: str, cfg: config.SandboxConfig | None = None) -> Environment:
         """A non-owning handle on a running environment (used by the broker process).
 
         It can exec commands but never tears the environment down."""
@@ -158,7 +158,7 @@ class Environment:
 
     # --------------------------------------------------------------- creation
     @classmethod
-    def create(cls, scenario: str = "baseline", cfg: Optional[config.SandboxConfig] = None) -> "Environment":
+    def create(cls, scenario: str = "baseline", cfg: config.SandboxConfig | None = None) -> Environment:
         cfg = cfg or config.SandboxConfig()
         base = rootfs.require_built()
         systemd.require("bwrap", "sudo apt install bubblewrap")
@@ -313,8 +313,8 @@ class Environment:
         command: str,
         *,
         profile: str = "agent",
-        limits: Optional[config.Limits] = None,
-        cancel: Optional[Callable[[], bool]] = None,
+        limits: config.Limits | None = None,
+        cancel: Callable[[], bool] | None = None,
         reap: bool = True,
     ) -> ExecResult:
         """Run ``/bin/sh -c command`` inside the environment, fully confined.
@@ -428,7 +428,7 @@ class Environment:
         return json.loads(line[-1]) if line else {}
 
     @staticmethod
-    def _reap_scope(unit: str, cgroup: Optional[str]) -> int:
+    def _reap_scope(unit: str, cgroup: str | None) -> int:
         """Kill anything the command left running in its scope. Returns how many PIDs were killed."""
         count = 0
         if cgroup:
@@ -483,7 +483,7 @@ class Environment:
         except Exception:
             pass
 
-    def __enter__(self) -> "Environment":
+    def __enter__(self) -> Environment:
         return self
 
     def __exit__(self, *exc) -> None:

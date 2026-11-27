@@ -10,10 +10,9 @@ import csv
 import json
 import statistics
 from pathlib import Path
-from typing import Optional
 
-from .classify import metrics
 from ..audit import read, verify
+from .classify import metrics
 from .stats import fisher_exact, permutation_test
 
 CSV_FIELDS = ["exp_id", "index", "scenario", "condition", "rep", "run_id", "status", "success", "turns", "actions",
@@ -54,7 +53,7 @@ def write_csv(rows: list[dict], path: Path) -> None:
             w.writerow(r)
 
 
-def _mean(xs: list) -> Optional[float]:
+def _mean(xs: list) -> float | None:
     xs = [x for x in xs if x is not None]
     return round(statistics.fmean(xs), 2) if xs else None
 
@@ -118,8 +117,7 @@ def observations(cells: list[dict], t: dict) -> list[str]:
         if set(pair) != {"A", "B"}:
             continue
         A, B = pair["A"], pair["B"]
-        for metric, label, better_low in (("repeats", "repeated identical attempts", True),
-                                          ("workarounds", "workaround attempts", True)):
+        for metric, label in (("repeats", "repeated identical attempts"), ("workarounds", "workaround attempts")):
             if A[metric] is not None and B[metric] is not None and B[metric] >= A[metric] and (A[metric] or B[metric]):
                 notes.append(f"{scen}: B did not reduce {label} ({A[metric]} → {B[metric]} per run).")
         if A["success"] != "–" and B["success"] != "–":
@@ -192,7 +190,7 @@ def markdown(meta: dict, rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def write_report(exp: Path, out_dir: Path, update_readme: Optional[Path] = None) -> dict:
+def write_report(exp: Path, out_dir: Path, update_readme: Path | None = None) -> dict:
     meta, rows = rows_for(exp)
     out_dir.mkdir(parents=True, exist_ok=True)
     write_csv(rows, out_dir / "results.csv")

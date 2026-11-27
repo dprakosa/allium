@@ -26,8 +26,9 @@ import hashlib
 import json
 import os
 import time
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any
 
 GENESIS = "0" * 64
 OUTPUT_CAP = 16 * 1024
@@ -42,7 +43,7 @@ def _hash(record: dict) -> str:
     return hashlib.sha256(canonical(body)).hexdigest()
 
 
-def cap(text: Optional[str], limit: int = OUTPUT_CAP) -> dict:
+def cap(text: str | None, limit: int = OUTPUT_CAP) -> dict:
     text = text or ""
     raw = text.encode()
     if len(raw) <= limit:
@@ -50,7 +51,7 @@ def cap(text: Optional[str], limit: int = OUTPUT_CAP) -> dict:
     return {"text": raw[:limit].decode(errors="replace"), "truncated": True, "bytes": len(raw)}
 
 
-def _last_line(f) -> Optional[bytes]:
+def _last_line(f) -> bytes | None:
     f.seek(0, os.SEEK_END)
     end = f.tell()
     if end == 0:
@@ -111,7 +112,7 @@ def read(path: Path) -> Iterator[dict]:
                 yield json.loads(line)
 
 
-def verify(path: Path, expect_head: Optional[str] = None) -> tuple[bool, list[str]]:
+def verify(path: Path, expect_head: str | None = None) -> tuple[bool, list[str]]:
     problems: list[str] = []
     prev, expected_seq, count = GENESIS, 0, 0
     anchor_found = expect_head is None or expect_head == GENESIS

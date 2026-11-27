@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Optional
 
 from connectonion import connect
 
@@ -42,8 +41,8 @@ def sessions_dir(home: Path) -> Path:
     return home / "sessions"
 
 
-def save_state(home: Path, meta: dict, r, *, pending: Optional[dict] = None, result: Optional[str] = None,
-               done: Optional[bool] = None, role: str = "operator") -> dict:
+def save_state(home: Path, meta: dict, r, *, pending: dict | None = None, result: str | None = None,
+               done: bool | None = None, role: str = "operator") -> dict:
     sid = getattr(r, "_session_id", None) or (r.current_session or {}).get("session_id")
     if not sid:
         raise ShellGuardError("the host did not name a session")
@@ -59,7 +58,7 @@ def save_state(home: Path, meta: dict, r, *, pending: Optional[dict] = None, res
     return state
 
 
-def load_state(home: Path, session: Optional[str] = None) -> dict:
+def load_state(home: Path, session: str | None = None) -> dict:
     p = sessions_dir(home) / (f"{session}.json" if session else "latest.json")
     if not p.exists():
         raise ShellGuardError(f"no session {session or ''} recorded under {sessions_dir(home)}".replace("  ", " "))
@@ -75,7 +74,7 @@ def attach(ident: dict, state: dict):
     return r
 
 
-def parse_verification(result: str) -> Optional[dict]:
+def parse_verification(result: str) -> dict | None:
     marker = ShellGuardAgent.TRAILER
     if not result or marker not in result:
         return None

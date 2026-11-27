@@ -28,8 +28,8 @@ import difflib
 import json
 import secrets
 import shlex
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Optional
 
 from .. import signing
 from ..audit import AuditLog
@@ -49,11 +49,11 @@ class ToolContext:
     condition: str
     on_denial: Callable[[dict], None] = lambda d: None
     restrict_status: bool = False
-    attester: Optional[dict] = None   # the session host's ConnectOnion identity
+    attester: dict | None = None   # the session host's ConnectOnion identity
     via: str = "in-process"
 
 
-def _cancel_fn(agent) -> Optional[Callable[[], bool]]:
+def _cancel_fn(agent) -> Callable[[], bool] | None:
     io = getattr(agent, "io", None)
     fn = getattr(io, "is_cancelled", None)
     return fn if callable(fn) else None
@@ -81,7 +81,7 @@ def _current(ctx: ToolContext, rel: str) -> str:
 
 
 def _request_approval(ctx: ToolContext, agent, *, op: str, args: dict, summary: str, rationale: str,
-                      diff: str) -> tuple[Optional[dict], str]:
+                      diff: str) -> tuple[dict | None, str]:
     """ConnectOnion approval round trip. Returns (attested approval, "") or (None, reason nothing changed)."""
     io = getattr(agent, "io", None)
     if io is None:

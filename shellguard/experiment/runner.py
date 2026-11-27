@@ -25,10 +25,10 @@ import random
 import shutil
 import time
 import traceback
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from importlib import metadata
 from pathlib import Path
-from typing import Callable, Optional
 
 from .. import __version__, signing
 from ..agent.approvers import PolicyApprover
@@ -50,7 +50,7 @@ class ExperimentConfig:
     scenarios: list = field(default_factory=lambda: list(SCENARIOS))
     conditions: list = field(default_factory=lambda: list(CONDITIONS))
     model: str = "co/gemini-4-hydrogen"
-    temperature: Optional[float] = 0.0
+    temperature: float | None = 0.0
     max_iterations: int = 40
     out_dir: Path = Path("results")
     restrict_status: bool = False

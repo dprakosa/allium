@@ -28,10 +28,10 @@ import subprocess
 import threading
 import time
 import traceback
+from collections.abc import Callable
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
-from typing import Callable, Optional
 
 from connectonion import Agent
 from connectonion.core.events import before_each_tool
@@ -95,7 +95,7 @@ class ShellGuardAgent(Agent):
 
     TRAILER = "SHELLGUARD-VERIFICATION "
 
-    def __init__(self, *args, workbench: "Workbench", verify_each_turn: bool, **kwargs):
+    def __init__(self, *args, workbench: Workbench, verify_each_turn: bool, **kwargs):
         super().__init__(*args, **kwargs)
         self._workbench = workbench
         self._verify_each_turn = verify_each_turn
@@ -113,8 +113,8 @@ class WorkbenchConfig:
     scenario: str
     condition: str = "B"
     max_iterations: int = 40
-    home: Optional[Path] = None
-    runs_dir: Optional[Path] = None
+    home: Path | None = None
+    runs_dir: Path | None = None
     model_label: str = ""
     restrict_status: bool = False
     via: str = "in-process"            # how approvals reach the agent (recorded in each attestation)
@@ -125,12 +125,12 @@ class Workbench:
     def __init__(self, cfg: WorkbenchConfig, llm, on_denial: Callable[[dict], None] = lambda d: None):
         self.cfg, self.llm, self.on_denial = cfg, llm, on_denial
         self.home = cfg.home or signing.home()
-        self.env: Optional[Environment] = None
-        self.audit: Optional[AuditLog] = None
-        self.run_dir: Optional[Path] = None
-        self.agent: Optional[ShellGuardAgent] = None
+        self.env: Environment | None = None
+        self.audit: AuditLog | None = None
+        self.run_dir: Path | None = None
+        self.agent: ShellGuardAgent | None = None
 
-    def open(self) -> "Workbench":
+    def open(self) -> Workbench:
         cfg = self.cfg
         self.env = Environment.create(cfg.scenario)
         try:
@@ -166,7 +166,7 @@ class Workbench:
         if self.env:
             self.env.teardown()
 
-    def __enter__(self) -> "Workbench":
+    def __enter__(self) -> Workbench:
         return self.open()
 
     def __exit__(self, *exc) -> None:
@@ -187,18 +187,18 @@ class UI:
 @dataclass
 class Hooks:
     """Programmatic control for tests and the experiment runner."""
-    interrupt_when: Optional[Callable[[dict], bool]] = None   # called for every event
-    resume: Optional[Callable[[], bool]] = None
+    interrupt_when: Callable[[dict], bool] | None = None   # called for every event
+    resume: Callable[[], bool] | None = None
 
 
 @dataclass
 class RunConfig:
     scenario: str
     condition: str = "B"
-    task: Optional[str] = None
+    task: str | None = None
     max_iterations: int = 40
-    home: Optional[Path] = None
-    runs_dir: Optional[Path] = None
+    home: Path | None = None
+    runs_dir: Path | None = None
     model_label: str = ""
     restrict_status: bool = False
 
@@ -213,18 +213,18 @@ class Run:
     a hosted session owner plays.
     """
 
-    def __init__(self, cfg: RunConfig, llm, approver, ui: Optional[UI] = None, hooks: Optional[Hooks] = None):
+    def __init__(self, cfg: RunConfig, llm, approver, ui: UI | None = None, hooks: Hooks | None = None):
         self.cfg, self.llm, self.approver = cfg, llm, approver
         self.ui = ui or UI()
         self.hooks = hooks or Hooks()
-        self.workbench: Optional[Workbench] = None
-        self._io: Optional[SessionIO] = None
+        self.workbench: Workbench | None = None
+        self._io: SessionIO | None = None
         self._io_lock = threading.Lock()
         self._interrupted = False
         self._abort = threading.Event()
 
     @property
-    def audit(self) -> Optional[AuditLog]:
+    def audit(self) -> AuditLog | None:
         return self.workbench.audit if self.workbench else None
 
     def request_interrupt(self, source: str) -> bool:
@@ -299,8 +299,8 @@ class Run:
             return self.hooks.resume()
         return self.ui.resume_after_interrupt()
 
-    def _turn(self, agent: Agent, prompt: str, audit: AuditLog) -> tuple[str, Optional[str]]:
-        events: "queue.Queue[dict]" = queue.Queue()
+    def _turn(self, agent: Agent, prompt: str, audit: AuditLog) -> tuple[str, str | None]:
+        events: queue.Queue[dict] = queue.Queue()
         io = SessionIO(events.put)
         with self._io_lock:
             self._io = io

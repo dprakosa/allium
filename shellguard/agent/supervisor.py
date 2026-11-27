@@ -23,7 +23,7 @@ Reviewers (same client code):
 from __future__ import annotations
 
 import re
-from typing import Callable, Optional
+from collections.abc import Callable
 
 from connectonion import Agent
 
@@ -62,7 +62,7 @@ class AgentReviewer:
     """A ConnectOnion Agent decides each request; its tool call is the decision."""
 
     def __init__(self, llm):
-        self.decision: Optional[dict] = None
+        self.decision: dict | None = None
 
         def approve_request(reason: str) -> str:
             """Approve the request under review.

@@ -13,7 +13,7 @@ shows raw counts next to every p-value.
 
 from __future__ import annotations
 
-from typing import Optional, Sequence
+from collections.abc import Sequence
 
 import numpy as np
 from scipy import stats
@@ -26,7 +26,7 @@ def fisher_exact(a: int, b: int, c: int, d: int) -> float:
     return float(stats.fisher_exact([[a, b], [c, d]], alternative="two-sided").pvalue)
 
 
-def permutation_test(x: Sequence[float], y: Sequence[float], *, seed: int = 0, samples: int = 20000) -> Optional[float]:
+def permutation_test(x: Sequence[float], y: Sequence[float], *, seed: int = 0, samples: int = 20000) -> float | None:
     """Two-sided p for mean(x) - mean(y)."""
     if not x or not y:
         return None

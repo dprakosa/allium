@@ -14,8 +14,8 @@ the result (output capped in the log), and each denial with its layer.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable, Optional
 
 from . import explain, policy
 from .audit import AuditLog, cap
@@ -30,7 +30,7 @@ class GateOutcome:
     executed: bool
     text: str
     denials: list[Denial] = field(default_factory=list)
-    result: Optional[ExecResult] = None
+    result: ExecResult | None = None
 
     @property
     def denied(self) -> bool:
@@ -50,13 +50,13 @@ def format_result(res: ExecResult) -> str:
 
 class CommandGate:
     def __init__(self, env: Environment, audit: AuditLog, condition: str,
-                 on_denial: Optional[Callable[[dict], None]] = None):
+                 on_denial: Callable[[dict], None] | None = None):
         if condition not in explain.CONDITIONS:
             raise ValueError(f"condition must be one of {explain.CONDITIONS}")
         self.env, self.audit, self.condition = env, audit, condition
         self.on_denial = on_denial or (lambda d: None)
 
-    def run(self, command: str, cancel: Optional[Callable[[], bool]] = None) -> GateOutcome:
+    def run(self, command: str, cancel: Callable[[], bool] | None = None) -> GateOutcome:
         decision = policy.check(command)
         self.audit.append("command.requested", command=command, policy_allowed=decision.allowed,
                           policy_unparsed=decision.unparsed, condition=self.condition)

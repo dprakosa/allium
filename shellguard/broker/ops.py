@@ -24,7 +24,6 @@ import posixpath
 import re
 import time
 from dataclasses import dataclass
-from typing import Optional
 
 from .. import signing
 from ..explain import Denial
@@ -52,7 +51,7 @@ FORBIDDEN_DIRECTIVES = [
 @dataclass
 class Check:
     ok: bool
-    denial: Optional[Denial] = None
+    denial: Denial | None = None
 
 
 def _deny(rule: str, control: str, refused: str, reason: str, permitted: str, next_step: str,
@@ -65,7 +64,7 @@ def _ops_list() -> str:
     return ", ".join(f"{k}{' (needs approval)' if v['mutating'] else ''}" for k, v in OPS.items())
 
 
-def normalize_relpath(path: str) -> Optional[str]:
+def normalize_relpath(path: str) -> str | None:
     """Map an agent-supplied path to a path relative to /etc/nginx, or None if it escapes."""
     if not isinstance(path, str) or not path or "\0" in path:
         return None
@@ -133,8 +132,8 @@ def validate(op: str, args: dict, scenario: dict) -> Check:
     return Check(True)
 
 
-def verify_approval(op: str, args: dict, approval: Optional[dict], approvers: dict[str, dict],
-                    used: set[str], attesters: Optional[dict[str, dict]] = None, now: Optional[float] = None) -> Check:
+def verify_approval(op: str, args: dict, approval: dict | None, approvers: dict[str, dict],
+                    used: set[str], attesters: dict[str, dict] | None = None, now: float | None = None) -> Check:
     if not OPS[op]["mutating"]:
         return Check(True)
     now = time.time() if now is None else now

@@ -29,7 +29,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Optional
 
 from . import signing
 from .runtime import Workbench, WorkbenchConfig
@@ -94,7 +93,7 @@ def serve(cfg: WorkbenchConfig, llm, *, port: int, relay: bool = False) -> None:
             pass
 
 
-def served(home: Path, run_id: Optional[str] = None) -> dict:
+def served(home: Path, run_id: str | None = None) -> dict:
     p = served_dir(home) / (f"{run_id}.json" if run_id else "latest.json")
     if not p.exists():
         from .errors import ShellGuardError

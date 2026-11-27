@@ -17,7 +17,7 @@ session creates a fresh SessionIO for every turn.
 
 from __future__ import annotations
 
-from typing import Callable
+from collections.abc import Callable
 
 from connectonion.network.io import WebSocketIO
 

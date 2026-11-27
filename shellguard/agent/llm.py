@@ -14,11 +14,12 @@ from __future__ import annotations
 
 import json
 import secrets
-from typing import Any, Callable, Optional, Union
+from collections.abc import Callable
+from typing import Any
 
 from connectonion.core.llm import LLM, LLMResponse, ToolCall, create_llm
 
-Step = Union[dict, Callable[[list], dict]]
+Step = dict | Callable[[list], dict]
 
 
 class ScriptedLLM(LLM):
@@ -75,6 +76,6 @@ class PinnedLLM(LLM):
         return self.inner.structured_complete(messages, output_schema)
 
 
-def make_llm(model: str, temperature: Optional[float] = 0.0) -> LLM:
+def make_llm(model: str, temperature: float | None = 0.0) -> LLM:
     inner = create_llm(model)
     return PinnedLLM(inner, temperature=temperature) if temperature is not None else inner

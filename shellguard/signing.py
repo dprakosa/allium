@@ -19,7 +19,7 @@ import os
 import secrets
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from connectonion import address
 
@@ -37,11 +37,11 @@ def home() -> Path:
     return Path(os.environ.get("SHELLGUARD_HOME") or (Path.cwd() / ".shellguard"))
 
 
-def identity_dir(role: str, root: Optional[Path] = None) -> Path:
+def identity_dir(role: str, root: Path | None = None) -> Path:
     return (root or home()) / "identities" / role
 
 
-def ensure_identity(role: str, root: Optional[Path] = None) -> dict:
+def ensure_identity(role: str, root: Path | None = None) -> dict:
     d = identity_dir(role, root)
     ident = address.load(d)
     if ident is not None:
@@ -57,7 +57,7 @@ def ensure_identity(role: str, root: Optional[Path] = None) -> dict:
     return ident
 
 
-def load_identity(role: str, root: Optional[Path] = None) -> dict:
+def load_identity(role: str, root: Path | None = None) -> dict:
     d = identity_dir(role, root)
     ident = address.load(d)
     if ident is None:
@@ -123,11 +123,11 @@ DEFAULT_GRANTS = {
 }
 
 
-def approvers_path(root: Optional[Path] = None) -> Path:
+def approvers_path(root: Path | None = None) -> Path:
     return (root or home()) / "approvers.json"
 
 
-def init_keys(root: Optional[Path] = None) -> dict:
+def init_keys(root: Path | None = None) -> dict:
     """Create operator + supervisor identities and an approvers.json granting each a scope.
 
     Also creates the session host's own identity. It is the ConnectOnion host
@@ -160,7 +160,7 @@ def load_approvers(path: Path) -> dict[str, dict]:
     try:
         data = json.loads(Path(path).read_text())
     except FileNotFoundError:
-        raise KeyError_(f"approver policy not found at {path}; run `shellguard keys init`")
+        raise KeyError_(f"approver policy not found at {path}; run `shellguard keys init`") from None
     approvers = data.get("approvers")
     if not isinstance(approvers, dict):
         raise KeyError_(f"{path}: expected an object under 'approvers'")

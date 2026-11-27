@@ -26,11 +26,11 @@ agent-facing denials; this module only records what happened.
 from __future__ import annotations
 
 import re
-import threading
 import signal
+import threading
 
-from .seccomp import PROFILES, SIGNAL_DENY
 from .result import ExecResult
+from .seccomp import PROFILES, SIGNAL_DENY
 
 SIGNAL_CMD = re.compile(r"(^|[\s;|&(`])(kill|pkill|killall|nginx\s+-s)\b")
 
