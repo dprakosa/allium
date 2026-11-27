@@ -8,6 +8,8 @@ Agent on a scripted model) answers requests with its own key.
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -251,3 +253,30 @@ def test_replayed_and_tampered_messages_are_rejected(home):
         c.wait_reply(t["id"])
     assert e.value.msg["body"]["code"] == "bad_signature"
     host.close()
+
+
+def test_cli_forms_are_non_interactive_json(home, tmp_path):
+    """investigate --json in the background; requests/approve/result/events as separate processes."""
+    sg = [sys.executable, "-m", "shellguard.cli"]
+    env = {**__import__("os").environ, "SHELLGUARD_HOME": str(home)}
+    inv = subprocess.Popen(sg + ["investigate", "--scripted", "--scenario", "bad_root", "--json"], env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    rid = None
+    for _ in range(100):
+        r = subprocess.run(sg + ["requests", "--json"], env=env, capture_output=True, text=True)
+        if r.returncode == 0 and r.stdout.strip().startswith("[") and json.loads(r.stdout):
+            rid = json.loads(r.stdout)[0]["id"]
+            break
+        time.sleep(0.2)
+    assert rid, "no request appeared"
+    r = subprocess.run(sg + ["approve", rid, "--reason", "fine", "--json"], env=env, capture_output=True, text=True)
+    assert r.returncode == 0 and json.loads(r.stdout)["body"]["kind"] == "accepted"
+    out, _ = inv.communicate(timeout=90)
+    lines = [json.loads(l) for l in out.splitlines() if l.strip()]
+    assert lines[-1]["op"] == "output" and inv.returncode == 0
+    r = subprocess.run(sg + ["result", "--json"], env=env, capture_output=True, text=True)
+    assert r.returncode == 0 and json.loads(r.stdout)["op"] == "output"
+    r = subprocess.run(sg + ["events", "--verify", "--json"], env=env, capture_output=True, text=True)
+    assert r.returncode == 0 and json.loads(r.stdout)["ok"]
+    r = subprocess.run(sg + ["approve", rid, "--json"], env=env, capture_output=True, text=True)
+    assert r.returncode == 3  # session no longer live: explicit error, not a silent no-op
