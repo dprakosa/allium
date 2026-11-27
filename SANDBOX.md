@@ -70,10 +70,15 @@ Tests: `TestFilesystem` in `tests/test_sandbox_controls.py`
 * **Nothing outlives its command.** After the command's main process exits,
   ShellGuard reads the scope's `cgroup.procs` and kills whatever is left
   (`ExecResult.stragglers_killed`).
+* **Seccomp filters come from libseccomp**, the library Docker, Podman and
+  systemd use, via the `pyseccomp` binding (`shellguard/sandbox/seccomp.py`).
+  libseccomp generates the architecture check, the x32 rejection and the
+  syscall numbers. `tests/test_seccomp_unit.py` loads each profile in a
+  forked child and checks what the kernel actually returns.
 * **The agent cannot signal or trace the service.** The agent's seccomp
   profile returns EPERM for `kill`, `tkill`, `tgkill`, `pidfd_send_signal`,
   `ptrace` and `process_vm_*`. nginx can be seen (`ps`) but not stopped,
-  reloaded or killed; only the broker can do that (phase 3).
+  reloaded or killed; only the broker can do that.
 * **The agent cannot create namespaces or mounts.** `unshare`, `setns`,
   `mount*`, `pivot_root` and `chroot` are blocked. `clone` with any
   `CLONE_NEW*` flag gets EPERM. `clone3` gets ENOSYS, which makes libc fall
@@ -289,8 +294,8 @@ of those.
 
 ## Platform facts this depends on (checked by `shellguard doctor`)
 
-* Linux x86_64. The seccomp filter is defined only for this architecture;
-  anything else refuses to run.
+* Linux x86_64 and the system libseccomp (`libseccomp.so.2`). The launcher
+  and its tests target this architecture.
 * strace on the host, and bubblewrap with unprivileged user namespaces. On Ubuntu 24.04+ this works
   through the distro's `bwrap-userns-restrict` AppArmor profile.
 * A systemd user session with the `cpu memory pids` controllers delegated

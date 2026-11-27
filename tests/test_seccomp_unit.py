@@ -1,49 +1,70 @@
-"""Pure unit tests of the BPF builder (no sandbox needed)."""
+"""Seccomp profiles (libseccomp) checked against the real kernel, plus the tracer's filtering.
 
+No sandbox needed: each check loads a filter in a forked child and observes
+what the kernel returns.
+"""
+
+import os
 import struct
+
+import pytest
 
 from shellguard.sandbox import seccomp
 
 
-def _decode(prog: bytes):
-    return [struct.unpack("=HBBI", prog[i:i + 8]) for i in range(0, len(prog), 8)]
+def _under_filter(profile: str, probe) -> int:
+    """Fork, load the profile's filter, run probe(); return the child's exit code."""
+    pid = os.fork()
+    if pid == 0:
+        try:
+            seccomp.build_filter(profile).load()
+            os._exit(probe())
+        except BaseException:
+            os._exit(99)
+    _, status = os.waitpid(pid, 0)
+    return os.waitstatus_to_exitcode(status)
 
 
-def test_filter_checks_architecture_first():
-    ins = _decode(seccomp.build("agent"))
-    assert ins[0] == (seccomp.BPF_LD_W_ABS, 0, 0, seccomp.OFF_ARCH)
-    assert ins[1][0] == seccomp.BPF_JEQ_K and ins[1][3] == seccomp.AUDIT_ARCH_X86_64
-    assert ins[2] == (seccomp.BPF_RET_K, 0, 0, seccomp.SECCOMP_RET_KILL_PROCESS)
+def _errno_of(fn) -> int:
+    try:
+        fn()
+        return 0
+    except OSError as e:
+        return e.errno
 
 
-def test_filter_rejects_x32_abi():
-    ins = _decode(seccomp.build("agent"))
-    assert (seccomp.BPF_JGE_K, 0, 1, seccomp.X32_SYSCALL_BIT) in ins
+def test_exported_bpf_checks_architecture_and_rejects_x32():
+    prog = seccomp.export_bpf("agent")
+    ks = [struct.unpack("=HBBI", prog[i:i + 8])[3] for i in range(0, len(prog), 8)]
+    assert 0xC000003E in ks, "AUDIT_ARCH_X86_64 check missing"
+    assert 0x40000000 in ks, "x32 syscall-bit check missing"
 
 
-def test_agent_profile_denies_signals_service_profile_does_not():
-    def denied(profile):
-        ins = _decode(seccomp.build(profile))
-        return {k for code, jt, jf, k in ins if code == seccomp.BPF_JEQ_K and jf == 1 and jt == 0}
-
-    kill = seccomp.NR["kill"]
-    assert kill in denied("agent")
-    assert kill not in denied("service")
-    for name in ("mount", "unshare", "setns", "ptrace", "bpf"):
-        assert seccomp.NR[name] in denied("service") and seccomp.NR[name] in denied("agent")
+@pytest.mark.parametrize("profile,expected", [("agent", 1), ("service", 0)])
+def test_signals_refused_only_for_the_agent(profile, expected):
+    # signal 0 to our own parent: allowed by DAC, so only seccomp can refuse it
+    code = _under_filter(profile, lambda: 1 if _errno_of(lambda: os.kill(os.getppid(), 0)) == 1 else 0)
+    assert code == expected
 
 
-def test_last_instruction_allows():
-    ins = _decode(seccomp.build("service"))
-    assert ins[-1] == (seccomp.BPF_RET_K, 0, 0, seccomp.SECCOMP_RET_ALLOW)
+@pytest.mark.parametrize("profile", ["agent", "service"])
+def test_namespaces_refused_for_both(profile):
+    code = _under_filter(profile, lambda: 1 if _errno_of(lambda: os.unshare(os.CLONE_NEWUSER)) == 1 else 0)
+    assert code == 1
 
 
-def test_jump_targets_stay_in_bounds():
-    for profile in seccomp.PROFILES:
-        ins = _decode(seccomp.build(profile))
-        for i, (code, jt, jf, _k) in enumerate(ins):
-            if code & 0x07 == 0x05:  # BPF_JMP class
-                assert i + 1 + jt < len(ins) and i + 1 + jf < len(ins)
+def test_ordinary_syscalls_still_work():
+    def probe():
+        os.getpid()
+        r, w = os.pipe()
+        os.write(w, b"x")
+        return 0 if os.read(r, 1) == b"x" else 1
+    assert _under_filter("agent", probe) == 0
+
+
+def test_every_denied_syscall_name_is_known_to_libseccomp():
+    for name in seccomp.PROFILES["agent"]:
+        assert seccomp.resolve(name) >= 0, name
 
 
 def test_tracer_reports_only_errors_the_sandbox_produces():

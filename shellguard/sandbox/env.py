@@ -230,7 +230,7 @@ class Environment:
         go_r, go_w = os.pipe()
         sc_r, sc_w = os.pipe()
         args_r, args_w = os.pipe()
-        prog = seccomp.build("service")
+        prog = seccomp.export_bpf("service")
         os.write(sc_w, prog)
         os.close(sc_w)
         (self.run_dir / "sg" / "init.sh").write_text(INIT_TEMPLATE.format(go_fd=go_r))

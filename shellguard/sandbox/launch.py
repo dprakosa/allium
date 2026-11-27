@@ -15,7 +15,7 @@ Subcommands
     3. setrlimit (CPU, FSIZE, NOFILE, CORE=0) — inherited by every descendant;
     4. drop every capability (bounding set, then capset to zero) and set
        PR_SET_NO_NEW_PRIVS;
-    5. install the seccomp filter for the profile;
+    5. load the libseccomp filter for the profile;
     6. fork + execve the command with a clean environment. The child is
        created inside the environment's PID namespace.
     It then waits, re-reads the cgroup counters, and writes one JSON report
@@ -52,8 +52,6 @@ NS_GET_USERNS = 0xB701
 CLONE_NEWCGROUP = 0x02000000  # not exported by the os module
 PR_SET_NO_NEW_PRIVS = 38
 PR_CAPBSET_DROP = 24
-PR_SET_SECCOMP = 22
-SECCOMP_MODE_FILTER = 2
 LINUX_CAPABILITY_VERSION_3 = 0x20080522
 CAP_LAST_CAP_FALLBACK = 63
 
@@ -76,10 +74,6 @@ class _CapHeader(ctypes.Structure):
 
 class _CapData(ctypes.Structure):
     _fields_ = [("effective", ctypes.c_uint32), ("permitted", ctypes.c_uint32), ("inheritable", ctypes.c_uint32)]
-
-
-class _SockFprog(ctypes.Structure):
-    _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.c_void_p)]
 
 
 def _prctl(option: int, arg2: int = 0, arg3: int = 0) -> None:
@@ -110,16 +104,12 @@ def drop_all_capabilities(cap_last: int) -> None:
 
 
 def prepare_seccomp(profile: str):
-    """Build the filter while the host filesystem is still visible."""
-    prog_bytes = seccomp.build(profile)
-    buf = ctypes.create_string_buffer(prog_bytes, len(prog_bytes))
-    fprog = _SockFprog(len(prog_bytes) // 8, ctypes.cast(buf, ctypes.c_void_p))
-    return buf, fprog  # keep buf alive
+    """Build the libseccomp filter while the host filesystem (and libseccomp.so) is still visible."""
+    return seccomp.build_filter(profile)
 
 
 def install_seccomp(prepared) -> None:
-    _buf, fprog = prepared
-    _prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, ctypes.addressof(fprog))
+    prepared.load()  # libseccomp: seccomp(SECCOMP_SET_MODE_FILTER) with NO_NEW_PRIVS
 
 
 def _open_ns(pid: int) -> dict[str, int]:
