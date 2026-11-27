@@ -1,7 +1,8 @@
 # ShellGuard design (v0.2 target)
 
-**Status:** draft, agreed direction. P0 (research code out) is done. **P1a (security spikes) is next and ends in a
-go/no-go review.** Nothing below P0 is implemented yet. The current code still matches the v0.1 README.
+**Status:** agreed direction. P0 (research code out) is done. **P1a (security spikes) is done;** the results and the
+decisions that need review are in [`docs/spikes/p1a-report.md`](spikes/p1a-report.md), and this document reflects
+them. Nothing beyond P0 is implemented in the package yet. The current code still matches the v0.1 README.
 
 ShellGuard is a policy-enforced shell runtime for autonomous agents:
 - An agent works autonomously inside a kernel-enforced sandbox on your workspace.
@@ -91,7 +92,7 @@ The agent loop runs inside the controller process, but untrusted input drives it
 | Inside | Default | Notes |
 |---|---|---|
 | `/usr`, `/bin`, `/sbin`, `/lib*` | host, read-only | Package-managed and normally not secret. This is a documented assumption: it reveals what software is installed. |
-| `/etc` | curated set only: CA certificates, `ld.so.*`, `alternatives/`, `nsswitch.conf`, `localtime`, `os-release`, `mime.types`, `/etc/pythonX.Y`, `gitconfig` (final list from S1), plus a **synthesised** `passwd`/`group` containing only you and root | The full host `/etc` can hold readable credentials (CIFS passwords in `fstab`, proxy settings in `environment`, `docker/`, vendor configs) and reveals the host's identity. |
+| `/etc` | curated set only (confirmed in S1): `ssl/certs`, `ssl/openssl.cnf`, `ca-certificates*`, `ld.so.*`, `alternatives/`, `nsswitch.conf`, `localtime`, `os-release`, `mime.types`, `python3*`, `gitconfig`, `bash.bashrc`, `profile`, `inputrc`, `manpath.config`, `gai.conf`, `protocols`, `services`; plus **synthesised** `passwd`/`group` (only you and root) and `hosts` (localhost only). No `resolv.conf`: the sandbox has no DNS. | The full host `/etc` can hold readable credentials (CIFS passwords in `fstab`, proxy settings in `environment`, `docker/`, vendor configs) and reveals the host's identity. |
 | `/opt`, `/srv`, `/var`, `/mnt`, `/media`, `/home/*`, `/run`, `$XDG_RUNTIME_DIR`, `/sys` | absent | No docker.sock, ssh-agent, gpg-agent or D-Bus. Add a path with `--ro` if a task needs it. |
 | `$HOME` | empty tmpfs | `~/.ssh`, `~/.aws`, `~/.config/gh`, `~/.co`, `~/.netrc` and `~/.docker` are absent, not denied. |
 | workspace (same absolute path) | staged overlay, fully readable (§6) | The workspace is the largest confidentiality exposure, see below. |
@@ -99,11 +100,16 @@ The agent loop runs inside the controller process, but untrusted input drives it
 | `/tmp` | tmpfs | |
 | `/proc`, `/dev` | the sandbox's own procfs and a minimal devtmpfs | Accepted leaks: host CPU, memory and kernel version; `/proc/self/mountinfo` shows the workspace's host path (including your username). |
 
+**Toolchains are user configuration.** S1 showed that most real setups keep toolchains under `$HOME` (uv-managed
+Python, fnm/nvm node, rustup) or on extra `PATH` entries (`/usr/local/go/bin`). They are set once in user config
+(`[sandbox] ro = [...]`, `path = [...]`), not per run. `doctor` suggests entries by comparing the user's `PATH` with
+the sandbox view.
+
 **Secrets inside the workspace.** At session start, ShellGuard detects likely secret files (`.env*`, `*.pem`,
 `id_*`, `credentials.json`, `*.tfstate`) and names them in a warning.
-- `--hide PATH` would bind an empty file or directory over a path inside the overlay. A hidden path is also
-  excluded from the change set.
-- `--hide` ships in v1 only if S1 shows that binding over the overlay is reliable.
+- `--hide PATH` binds an empty, read-only file or directory over a path inside the overlay. A hidden path is also
+  excluded from the change set. S1 confirmed that this is reliable and that nothing written there reaches the upper
+  layer.
 - Nothing is hidden by default, because silently breaking test runs is worse than a clear warning.
 - The repository history (`.git`) is readable inside the sandbox, and it can contain secrets. This is documented.
 
@@ -123,13 +129,12 @@ The agent loop runs inside the controller process, but untrusted input drives it
     socket (a gpg-agent socket, a daemon's control socket) therefore hands the agent that service.
   - v1 behaviour: ShellGuard scans each `--ro` tree at launch with a size bound. It **refuses** if the scan finds
     sockets, FIFOs or device nodes, and lists them. It also refuses if the tree is too large to scan.
-  - The residual risk is documented: sockets created inside the tree after launch are reachable.
-  - S1 checks two things:
-    - whether Landlock on the target kernels can restrict connects to pathname Unix sockets (which would close
-      this residual);
-    - how sockets and FIFOs in the **workspace's lower layer** behave through the overlay.
-- **Device nodes.** S1 verifies that the binds are `nodev` and `nosuid`. Device access would otherwise still be
-  limited by host permissions.
+  - The residual risk is documented: sockets created inside the tree after launch are reachable. S1 confirmed that
+    Landlock (ABI 8) has no right restricting connects to pathname Unix sockets, so this residual stays.
+  - **Inside the workspace the overlay neutralises special files.** S1 showed that a connect to a lower-layer
+    socket through the overlay fails, and that a write to a lower-layer FIFO does not reach the host reader. (A plain
+    bind would expose both.)
+- **Device nodes.** The binds are `nodev` and `nosuid` (verified in S1).
 - **Wording.** The `--ro` capability is described accurately: *"read-only access to file contents under PATH; ShellGuard
   refuses PATH if it contains sockets, FIFOs or devices at launch."*
 
@@ -160,11 +165,11 @@ Nothing else is passed. Dropping everything else removes both kinds of dangerous
 
 `--env` accepts explicit values only; there is no pass-through by name.
 
-The same rule applies to processes **the controller itself** starts: `systemd-run`, `bwrap`, the launcher, and any
-helper. Each gets a constructed minimal environment, because bwrap's PID 1 is visible inside the sandbox and the
-controller's own helpers must not be steered by the user's shell environment. v0.1 already does this
-(`env.host_env()`, bwrap arguments passed through a pipe), and the sandbox side becomes an explicit allowlist
-under test.
+The same rule applies to processes **the controller itself** starts: `systemd-run`, `systemctl`, `bwrap`, the
+launcher, and any helper. Each gets a constructed minimal environment, because bwrap's PID 1 is visible inside the
+sandbox and the controller's own helpers must not be steered by the user's shell environment. All of them go
+through **one function**, and a test fails if a `subprocess` call bypasses it. (S1 finding F-1: v0.1's `systemctl`
+helpers inherited the controller's environment, so an `LD_PRELOAD` reached them; nothing reached the sandbox.)
 
 **Processes.**
 - Own PID namespace: the agent sees and can signal only its own processes.
@@ -176,6 +181,10 @@ under test.
 
 **Lifetime and resources.**
 - Each command runs in its own cgroup scope, with memory, task and CPU limits, rlimits and a wall timeout.
+- init receives its start signal through `/proc/self/fd/N`. (S2 finding F-2: v0.1 used `<&N`, which dash, the host's
+  `/bin/sh`, rejects for N ≥ 10.)
+- Session cleanup restores owner permissions before deleting staged trees. The agent can leave untraversable
+  directories, and overlayfs creates its work directory with mode `000`.
 - Background processes may outlive a command, but never the session. The session slice carries aggregate limits,
   and teardown kills everything.
 - The v0.1 claim "nothing outlives its command" goes. It existed so that the broker could own the daemons.
@@ -298,14 +307,15 @@ Tools that ignore the proxy variables get no network: they fail closed.
 | DNS | The sandbox has no resolver; the proxy resolves in the controller. It **connects to the exact address it checked**: no second resolution, no rebinding window. |
 | Internal destinations | Loopback, RFC 1918, link-local (including 169.254.169.254 metadata), ULA, CGNAT, multicast, unspecified and similar ranges are **refused after resolution, with no override in v1**. This also stops the sandbox from reaching `shellguard serve`'s port or any other host service through the proxy. Host or internal network access is a separate, high-risk capability for later. |
 | CONNECT | Allowed only to a granted host and port. `net:HOST` means port 443 for CONNECT and port 80 for plain HTTP; any other port must be explicit (`net:HOST:8443`). There is no TLS interception. |
+| Explanations the agent sees | The refusal reason is in the 403 status line (pip prints it). Some clients do not show it: curl prints only `CONNECT tunnel failed, response 403`. So the controller **appends the proxy refusals recorded during an execution to that command's tool result.** |
 | SNI | **Defence in depth only.** If a ClientHello carries an SNI that differs from the CONNECT host, ShellGuard closes the tunnel. A missing SNI, or ECH, is not treated as evidence either way. The documented guarantee is the TCP destination: a public address of a granted hostname, on a granted port. |
 | Residual: fronting | The request inside TLS is not visible. On a CDN whose addresses are shared, a client can reach another tenant with a `Host` header. The claim says this exactly: *the proxy restricts which hostname's public addresses and ports are reachable, not the HTTP request inside TLS.* |
 | Plain HTTP | Absolute-form requests only. The `Host` header must match the URL authority. On keep-alive connections, every request's authority is checked. URL userinfo is rejected, and `Proxy-Authorization` is stripped. |
 | Redirects | The proxy never follows redirects. The client follows them, and each new request or CONNECT is checked on its own. The refusal names the host that was denied, so the agent can request it (e.g. `pypi.org` → `files.pythonhosted.org`). |
 | Host matching | Lowercased, trailing dot removed, IDNA → punycode. Exact match, or `*.example.com` for subdomains only (not the apex). Never suffix-string matching, so `evil-pypi.org` does not match `pypi.org`. |
 | Exfiltration | A grant lets the agent send arbitrary data to that destination (POST bodies, query strings, uploads). This is documented, and prompts show it. |
-| Proxy as attack surface | HTTP/1.1 parsing uses `h11`; S3 compares it with `proxy.py` plus a host filter. Limits on connections, bytes and idle time per session. Each connection is audited with host, port, resolved address, bytes and grant id, but no payloads. |
-| Plumbing | The listening socket lives in the sandbox's network namespace: a helper joins the netns and passes the fd back over `SCM_RIGHTS`, while the proxy logic runs in the controller. The fallback is a Unix socket bound into the sandbox plus a small forwarder. |
+| Proxy as attack surface | HTTP/1.1 parsing uses `h11`, which S3 found sufficient (`proxy.py` was not needed). Limits on connections, bytes and idle time per session. Each connection is audited with host, port, resolved address, bytes and grant id, but no payloads. |
+| Plumbing | The listening socket lives in the sandbox's network namespace: a helper joins the netns and passes the fd back over `SCM_RIGHTS`, while the proxy logic runs in the controller. Confirmed in S3, so no forwarder is needed. |
 
 ---
 
@@ -358,10 +368,21 @@ Git-style diffs remain the **human review representation**. The **approval binds
 - The digest is `sha256(canonical JSON of the manifest)`. The manifest names blobs by hash, so the digest covers
   all content.
 
-**Capture.**
-- The session's scopes are frozen with the cgroup v2 freezer while final bytes are copied out of the sandbox view
-  into the bundle, then thawed. No background process can write mid-snapshot.
+**Capture** (D5, D7 in the spike report).
+- The session's scopes are frozen with the cgroup v2 freezer. ShellGuard then reads the merged view through
+  `/proc/<sandbox-pid>/root/<workspace>` and copies the final bytes into the bundle before thawing. No background
+  process can write mid-snapshot. S2 verified both the freezer and this read path.
+- **Changes are found by diffing two raw-byte manifests:** the base manifest (session start) and the frozen merged
+  view. The overlay is a black box; ShellGuard does not interpret its upper layer.
+- **"Before" states come from the session-start manifest**, never from a re-read. If the real file no longer matches
+  at capture, capture raises a conflict instead of adopting the user's edit as "before".
+- **Capture fails closed on unreadable entries.** An agent can make its staged directories untraversable. Silently
+  skipping them would turn a subtree into deletions, so capture stops and names the paths.
+- **A directory that holds files outside the change set cannot be replaced.** If the agent turns `dir/` into a file
+  while `dir/` holds an ignored file, building the bundle raises a scope conflict before anyone is asked to approve.
 - Hashes are computed over **the stored copies**, never over a second read.
+- **Concurrent edits to the real workspace during a session are unsupported.** The overlayfs documentation calls
+  them undefined behaviour. ShellGuard detects them through hashes at capture and at apply, and the docs say so.
 - Snapshots are made from **raw bytes**. No git filter, textconv, hook, fsmonitor, end-of-line conversion or
   working-tree encoding is ever applied (§6.4).
 
@@ -394,7 +415,19 @@ Git-style diffs remain the **human review representation**. The **approval binds
 **Audit.** The approval record (approver, grant, scope), the bundle digest and the apply result (verified final
 hashes) are linked in the hash chain. `log --verify` re-hashes the stored bundle against its digest.
 
-### 6.4 Two candidate paths, and the S2 go/no-go
+### 6.4 Two candidate paths, and the S2 decision
+
+**Decided in P1a** (spike report §3.3, D5–D6):
+- **Both paths were correct** on the case matrix and on 1,000 random operation sequences each, checked against an
+  oracle computed inside the sandbox.
+- **v1 detects changes with path B's mechanism**: a manifest diff of the frozen merged view, using the overlay as a
+  black box. It is simpler and does not depend on overlay internals that vary between kernels and mount options.
+- **v1 is scoped to Git workspaces.** For arbitrary directories the unprincipled part is *scope* (what belongs in a
+  change set when there are no ignore rules), not reconciliation.
+- Path A's upper-layer interpretation remains a possible later optimisation, to narrow which paths are hashed, with a
+  conservative fallback.
+
+The original candidates and criteria follow.
 
 Both paths produce the same bundle and use the same apply. They differ in **how affected paths are found** and
 **which paths are in scope**.
@@ -551,7 +584,7 @@ shellguard doctor [--fix]                          prerequisites; --fix cleans u
 | Delete | Retain | Rewrite or simplify |
 |---|---|---|
 | `broker/` (salvage `verify_approval` into `authz`) | `sandbox/launch.py` (setns, capabilities, rlimits, seccomp) | `sandbox/env.py` → the allowlisted host view, overlay, constructed environment, session-slice limits, daemons no longer reaped per command |
-| `policy.py` (bashlex rules) | `sandbox/systemd.py`; `prereq.py` (minus strace, plus overlay, freezer and Landlock checks) | `sandbox/seccomp.py` → one profile |
+| `policy.py` (bashlex rules) | `sandbox/systemd.py` (helpers get a constructed environment, F-1); `prereq.py` (minus strace, plus overlay, freezer and Landlock checks) | `sandbox/seccomp.py` → one profile |
 | `sandbox/denials.py` (strace) | `audit.py` | `runtime.py` → `session.py` (sandbox + authz + proxy + staging + audit) |
 | `verify.py`; `scenarios/` → `demos/nginx/`; `sandbox/rootfs.py` → the demo's build script | `agent/io.py`, `approvers.TerminalApprover` | `agent/tools.py` (2 tools); `agent/prompt.py` (generic, states the boundary, reads `AGENTS.md` as untrusted) |
 | `signing.py` attestation, `init_keys`, `DEFAULT_GRANTS` | `hosting.py` (including the suppression of `~/.claude` and `~/.codex` writes) | `explain.py` → only refusals ShellGuard makes itself |
@@ -634,7 +667,8 @@ Each phase stops for review.
   - The tag `v0.1-study` is on `f691dd3`.
   - Added `docs/research/v0.1-explained-denials.md`.
   - Removed the experiment, conditions, `restrict_status`, canned scripts, the OIP classifier and SciPy.
-- **P1a, security spikes. Ends in a written spike report and a go/no-go review.**
+- **P1a, security spikes. Done:** [`docs/spikes/p1a-report.md`](spikes/p1a-report.md) (104 spike tests, decisions
+  D1–D10). Waiting for the go/no-go review.
   - **S1: host view, environment and shared paths.**
     - Run representative toolchains in the allowlisted view: Debian venv, uv-managed Python via `--ro`, node and
       npm, go, cargo, gcc and make, git. This fixes the curated `/etc` set.
@@ -671,8 +705,10 @@ Each phase stops for review.
     - **Decision:** A or B.
   - **S3: proxy.** The fd plumbing into the netns, plus a test for every row in §5.
 - **P1b, sandbox core.**
-  - The `SandboxProfile`, the allowlisted host view, the constructed environment, and the chosen staging path with
-    bundles.
+  - The `SandboxProfile`, the allowlisted host view, the constructed environment, and staging with bundles (merged-view
+    capture, Git scope).
+  - Fixes for F-1 (helper environments) and F-2 (init's start signal).
+  - New dependencies: `dulwich` and `pathspec` (runtime), `hypothesis` (dev).
   - One seccomp profile, no strace, session-slice limits, XDG state.
   - Commands: `exec`, `diff`/`apply`/`discard`, `log`, `doctor`.
 - **P2, controller.**
@@ -702,5 +738,5 @@ Each phase stops for review.
 - Credentialed external effects: the sandbox never holds credentials, so you push after reviewing.
 - Durable resume across restarts.
 - Several sessions per workspace.
-- Non-git workspaces, if S2 chooses path B.
+- Non-git workspaces (decided in P1a: v1 is scoped to Git workspaces).
 - macOS.
