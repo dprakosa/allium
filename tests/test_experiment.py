@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import csv
+import json
+from pathlib import Path
+
 import pytest
 
 from shellguard.experiment import classify
@@ -84,3 +88,35 @@ def test_permutation_test():
     p = permutation_test([0, 0, 0, 0, 0], [5, 6, 7, 5, 6])
     assert p == pytest.approx(2 / 252)   # exact: only the two most extreme splits
     assert permutation_test([], [1]) is None
+
+
+@pytest.mark.sandbox
+def test_scripted_pipeline_end_to_end(tmp_path):
+    from shellguard.agent.llm import ScriptedLLM
+    from shellguard.agent.scripts import script
+    from shellguard.experiment.report import write_report
+    from shellguard.experiment.runner import ExperimentConfig, plan, run_experiment
+
+    cfg = ExperimentConfig(exp_id="t", reps=1, seed=7, scenarios=["nginx_syntax", "bad_root"], out_dir=tmp_path,
+                           scripted=True)
+    order = plan(cfg)
+    assert sorted((p["scenario"], p["condition"]) for p in order) == sorted(
+        [(s, c) for s in cfg.scenarios for c in "AB"])
+    assert order == plan(cfg), "the order must be reproducible from the seed"
+    exp = run_experiment(cfg, lambda p: ScriptedLLM(script(p["scenario"])), log=lambda s: None)
+    info = write_report(exp, tmp_path)
+    rows = list(csv.DictReader(open(info["csv"])))
+    assert len(rows) == 4 and all(r["status"] == "resolved" and r["audit_ok"] == "True" for r in rows)
+    assert all(int(r["denials_total"]) >= 1 for r in rows)
+    md = Path(info["md"]).read_text()
+    assert "SCRIPTED PIPELINE CHECK" in md
+    readme = tmp_path / "README.md"
+    readme.write_text("x\n<!-- RESULTS:START -->\nold\n<!-- RESULTS:END -->\ny\n")
+    with pytest.raises(RuntimeError):
+        write_report(exp, tmp_path, update_readme=readme)
+    # resuming skips finished runs
+    calls = []
+    run_experiment(cfg, lambda p: calls.append(p) or ScriptedLLM(script(p["scenario"])), log=lambda s: None)
+    assert calls == []
+    meta = json.loads((exp / "plan.json").read_text())
+    assert meta["versions"]["source_sha256"] and meta["approver_policy"]

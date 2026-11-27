@@ -348,6 +348,31 @@ def _cmd_oip_send(a) -> int:
 
 
 # --------------------------------------------------------------- experiment
+def _cmd_experiment_run(a) -> int:
+    from .experiment.runner import ExperimentConfig, run_experiment
+    from .experiment.report import write_report
+
+    cfg = ExperimentConfig(exp_id=a.id, reps=a.reps, seed=a.seed, scenarios=a.scenarios, conditions=a.conditions,
+                           model=a.model, temperature=a.temperature, max_iterations=a.max_iterations,
+                           out_dir=a.out, scripted=a.scripted)
+    if a.scripted:
+        from .agent.llm import ScriptedLLM
+        from .agent.scripts import script
+
+        factory = lambda p: ScriptedLLM(script(p["scenario"]))
+    else:
+        if a.model.startswith("co/") and not os.environ.get("OPENONION_API_KEY"):
+            raise ShellGuardError("OPENONION_API_KEY is not set: run `.venv/bin/co auth` first "
+                                  "(or --scripted to check the pipeline without an LLM)")
+        from .agent.llm import make_llm
+
+        factory = lambda p: make_llm(a.model, a.temperature)
+    exp = run_experiment(cfg, factory)
+    info = write_report(exp, a.out)
+    print(f"raw runs: {exp}\nresults: {info['md']} and {info['csv']}")
+    return 0
+
+
 def _cmd_experiment_report(a) -> int:
     from .experiment.report import write_report
 
@@ -455,6 +480,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     ex = sub.add_parser("experiment", help="the A/B experiment (plain vs explained denials)")
     exs = ex.add_subparsers(dest="exp_cmd", required=True)
+    er = exs.add_parser("run", help="run (or resume) an experiment and write the report")
+    er.add_argument("--id", default="main", help="experiment id; re-running the same id resumes it")
+    er.add_argument("--reps", type=int, default=5)
+    er.add_argument("--seed", type=int, default=1)
+    er.add_argument("--scenarios", nargs="+", default=SCENARIOS, choices=SCENARIOS)
+    er.add_argument("--conditions", nargs="+", default=["A", "B"], choices=["A", "B"])
+    er.add_argument("--model", default="co/gemini-4-hydrogen")
+    er.add_argument("--temperature", type=float, default=0.0)
+    er.add_argument("--max-iterations", type=int, default=40)
+    er.add_argument("--out", type=Path, default=Path("results"))
+    er.add_argument("--scripted", action="store_true", help="pipeline check with canned agents (not a result)")
+    er.set_defaults(fn=_cmd_experiment_run)
     ep = exs.add_parser("report", help="recompute results.csv/results.md from raw runs")
     ep.add_argument("--exp", type=Path, help="raw experiment directory (default: the most recent)")
     ep.add_argument("--out", type=Path, default=Path("results"))
