@@ -1,23 +1,25 @@
 """`shellguard` command line.
 
-Every OIP-0001 operation has a non-interactive form with JSON output
-(``--json``) and stable exit codes:
+ShellGuard is served with ConnectOnion's ``host()`` and reached with
+``connectonion.connect()``. Every OIP-0001 operation has a non-interactive
+form, realised by ConnectOnion's oip/0.1 frames (``--json`` labels each result
+with its OIP operation):
 
-    connect    shellguard oip connect            (prints the host's connect reply)
-    input      shellguard investigate "<task>"   (or: shellguard oip send input)
-    event      shellguard events [--after N] [--follow]
-    request    shellguard requests
-    respond    shellguard approve <id> | shellguard deny <id>
-    interrupt  shellguard interrupt
-    resume     shellguard resume [--from N]
-    output     shellguard result
-    error      shellguard result   (failures), and every error reply to a command
+    connect    shellguard status            CONNECT/CONNECTED (+ the host's /info)
+    input      shellguard ask "<task>"      INPUT
+    event      shellguard events            the session's audit trail (host side)
+    request    shellguard requests          the pending approval_needed
+    respond    shellguard approve | deny    APPROVAL_RESPONSE (respond_to_approval)
+    interrupt  shellguard interrupt         INTERRUPT (RemoteAgent.stop)
+    resume     shellguard resume            CONNECT{session_id,last_msg_id} + INPUT
+    output     shellguard result            OUTPUT (+ ShellGuard's verification)
+    error      shellguard result            ERROR / failed verification
 
-``shellguard oip send <op>`` sends any client operation with a JSON body read
-from stdin.
+``shellguard investigate`` does it interactively (Human–Agent);
+``shellguard supervise`` runs the Agent–Agent flow.
 
-Exit codes: 0 ok · 1 task not resolved / decision was deny · 2 OIP error reply
-· 3 setup or sandbox error · 4 integrity check failed.
+Exit codes: 0 ok · 1 not resolved / denied · 2 protocol or host error ·
+3 setup or sandbox error · 4 integrity check failed · 10 waiting for approval.
 """
 
 from __future__ import annotations
@@ -25,12 +27,17 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
+import subprocess
 import sys
+import time
+import urllib.request
 from pathlib import Path
 
 from .errors import SandboxUnavailable, ShellGuardError
 
 SCENARIOS = ["nginx_syntax", "port_conflict", "bad_root", "missing_include"]
+EXIT_PENDING = 10
 
 
 def _home() -> Path:
@@ -39,8 +46,34 @@ def _home() -> Path:
     return home()
 
 
-def _print(obj, as_json: bool, text: str = "") -> None:
+def _out(obj, as_json: bool, text: str = "") -> None:
     print(json.dumps(obj, indent=2, ensure_ascii=False) if as_json else text)
+
+
+def _require_key(model: str) -> None:
+    if model.startswith("co/") and not os.environ.get("OPENONION_API_KEY"):
+        raise ShellGuardError("OPENONION_API_KEY is not set: run `.venv/bin/co auth` (or pass --model with another "
+                              "provider's key), or use --scripted for the keyless demo")
+
+
+def _llm(a):
+    if getattr(a, "script", None):
+        from .agent.llm import ScriptedLLM
+
+        return ScriptedLLM(json.loads(Path(a.script).read_text())), "scripted"
+    if getattr(a, "scripted", False):
+        from .agent.llm import ScriptedLLM
+        from .agent.scripts import script
+
+        return ScriptedLLM(script(a.scenario)), "scripted"
+    _require_key(a.model)
+    from .agent.llm import make_llm
+
+    return make_llm(a.model, a.temperature), a.model
+
+
+def _scenario_task(scenario: str) -> str:
+    return json.loads((Path(__file__).parent / "scenarios" / scenario / "scenario.json").read_text())["task"]
 
 
 # ------------------------------------------------------------------ sandbox
@@ -100,257 +133,265 @@ def _cmd_keys_init(a) -> int:
     from . import signing
 
     policy = signing.init_keys()
-    host = signing.load_identity("host")
     for addr, grant in policy["approvers"].items():
-        print(f"{grant['label']:<11} {addr}  may approve: {', '.join(grant.get('may_approve', []))}"
-              f"{'  · may control sessions' if grant.get('may_control') else ''}")
-    print(f"host        {host['address']}  (signs OIP messages; not an approver)")
+        print(f"{grant['label']:<11} {addr}  may approve: {', '.join(grant.get('may_approve', []))}")
+    for addr in policy.get("attesters", {}):
+        print(f"host        {addr}  (ConnectOnion host key; attests approvals)")
     print(f"policy: {signing.approvers_path()}")
     return 0
+
+
+def _default_audit() -> Path:
+    from .hosting import served_dir
+
+    latest = served_dir(_home()) / "latest.json"
+    if latest.exists():
+        return Path(json.loads(latest.read_text())["audit"])
+    return _home() / "runs" / "latest" / "audit.jsonl"
 
 
 def _cmd_log(a) -> int:
     from . import audit
 
-    path = a.path or (_home() / "runs" / "latest" / "audit.jsonl")
+    path = a.path or _default_audit()
     if a.verify:
         ok, problems = audit.verify(path, expect_head=a.expect_head)
-        print(json.dumps({"ok": ok, "path": str(path), "problems": problems}, indent=2) if a.json
-              else ("audit log OK: " + str(path) if ok else "audit log FAILED:\n  " + "\n  ".join(problems)))
+        _out({"ok": ok, "path": str(path), "problems": problems}, a.json,
+             "audit log OK: " + str(path) if ok else "audit log FAILED:\n  " + "\n  ".join(problems))
         return 0 if ok else 4
     for rec in audit.read(path):
         if a.json:
             print(json.dumps(rec, ensure_ascii=False))
             continue
         d = rec["data"]
-        if rec["kind"].startswith("oip."):
-            m = d.get("msg", {})
-            summary = f"{m.get('op')} {m.get('body', {}).get('kind') or m.get('body', {}).get('code') or ''}".strip()
-        else:
-            summary = d.get("command") or d.get("op") or d.get("name") or d.get("rule") or d.get("status") or ""
+        summary = d.get("command") or d.get("op") or d.get("name") or d.get("rule") or d.get("status") or ""
         extra = f" [{d['layer']}/{d['control']}]" if rec["kind"] == "denial" else ""
         print(f"{rec['seq']:>5} {rec['actor']:<12} {rec['kind']:<20}{extra} {summary}")
     return 0
 
 
-# --------------------------------------------------------------- sessions
-def _llm(a):
-    from .agent.llm import make_llm
+# ------------------------------------------------------------ ConnectOnion
+def _cmd_serve(a) -> int:
+    from .hosting import serve
+    from .runtime import WorkbenchConfig
 
-    if getattr(a, "scripted", False):
-        from .agent.llm import ScriptedLLM
-        from .agent.scripts import script
+    llm, label = _llm(a)
+    if a.relay:
+        print("serving through ConnectOnion's public relay: this announces the host's address", file=sys.stderr)
+    serve(WorkbenchConfig(scenario=a.scenario, condition=a.condition, max_iterations=a.max_iterations,
+                          model_label=label, restrict_status=a.restrict_status), llm, port=a.port, relay=a.relay)
+    return 0
 
-        return ScriptedLLM(script(a.scenario)), "scripted"
-    if a.model.startswith("co/") and not os.environ.get("OPENONION_API_KEY"):
-        raise ShellGuardError("OPENONION_API_KEY is not set: run `.venv/bin/co auth` (or pass --model with another "
-                              "provider's key), or use --scripted for the keyless demo")
-    return make_llm(a.model, a.temperature), a.model
+
+def wait_for_host(port: int, proc: subprocess.Popen | None = None, timeout: float = 60.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if proc is not None and proc.poll() is not None:
+            raise ShellGuardError(f"`shellguard serve` exited early (code {proc.returncode}); see serve.log")
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=1).read()
+            return
+        except OSError:
+            time.sleep(0.3)
+    raise ShellGuardError(f"host did not come up on port {port} within {timeout}s")
+
+
+def _spawn_serve(a) -> subprocess.Popen:
+    argv = [sys.executable, "-m", "shellguard.cli", "serve", "--scenario", a.scenario, "--condition", a.condition,
+            "--port", str(a.port), "--max-iterations", str(a.max_iterations), "--model", a.model,
+            "--temperature", str(a.temperature)]
+    if a.scripted:
+        argv.append("--scripted")
+    _home().mkdir(parents=True, exist_ok=True)
+    log = open(_home() / "serve.log", "ab")
+    proc = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    wait_for_host(a.port, proc)
+    return proc
+
+
+def _identity(role: str) -> dict:
+    from . import signing
+
+    return signing.load_identity(role)
 
 
 def _cmd_investigate(a) -> int:
-    from . import signing
-    from .oip.client import OipClient, session_meta
-    from .oip.host import OipHost
-    from .runtime import RunConfig
-    from .terminal import drive
+    from .hosting import served
+    from .remote import remote_agent, save_state
+    from .terminal import drive, summarize
 
-    signing.load_approvers(signing.approvers_path())
-    ident = signing.load_identity(a.as_role)
-    llm, label = _llm(a)
-    from .sandbox.env import SCENARIO_ROOT
-
-    task = a.task or json.loads((SCENARIO_ROOT / a.scenario / "scenario.json").read_text())["task"]
-    cfg = RunConfig(scenario=a.scenario, condition=a.condition, max_iterations=a.max_iterations, model_label=label)
-    host = OipHost(cfg, llm, paused_ttl=a.paused_ttl).start()
+    if not a.scripted:
+        _require_key(a.model)
+    proc = None if a.attach else _spawn_serve(a)
     try:
-        client = OipClient(ident, session_meta(_home(), host.session))
-        terminal = drive(host, client, task, approvals_here=(a.approvals == "here"), as_json=a.json)
+        meta = served(_home())
+        remote = remote_agent(_identity("operator"), meta)
+        print(f"ShellGuard host {meta['address'][:12]}… (ConnectOnion, {'relay' if meta['relay'] else 'local'}) · "
+              f"scenario {meta['scenario']} · condition {meta['condition']}")
+        result = drive(remote, a.task or _scenario_task(meta["scenario"]),
+                       on_turn=lambda r, res: save_state(_home(), meta, r, result=res, done=True))
+        return 0 if result is not None and summarize(result) else 1
     finally:
-        host.wait(timeout=30)
-    if terminal is None:
-        return 2
-    return 0 if terminal["op"] == "output" else 1
+        if proc is not None:
+            os.killpg(proc.pid, signal.SIGINT)
+            try:
+                proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
 
 
-def _client(a, role: str):
-    from . import signing
-    from .oip.client import OipClient, session_meta
+def _finish(remote, meta, call, as_json: bool, role: str) -> int:
+    """Run one ConnectOnion call; record the session; report output, pending request or error."""
+    from connectonion.network.connect import ApprovalPendingError
 
-    meta = session_meta(_home(), a.session)
-    c = OipClient(signing.load_identity(a.as_role), meta)
-    c.connect(role, f"shellguard-{a.cmd}")
-    return c
-
-
-def _oip_call(a, fn) -> int:
-    from .oip.client import OipError
+    from .oip import mapping
+    from .remote import parse_verification, save_state
 
     try:
-        reply = fn()
-    except OipError as e:
-        _print(e.msg, a.json, f"refused: {e}")
+        response = call()
+    except ApprovalPendingError as e:
+        req = e.request
+        save_state(_home(), meta, remote, pending=req, role=role)
+        _out(mapping.describe(req), as_json,
+             f"waiting for approval {req.get('id')}: {req.get('summary') or req.get('tool')}\n"
+             f"  answer with: shellguard approve {req.get('id')}  |  shellguard deny {req.get('id')}")
+        return EXIT_PENDING
+    except (ConnectionError, TimeoutError, RuntimeError, OSError) as e:
+        _out({"oip_op": "error", "message": f"{type(e).__name__}: {e}"}, as_json, f"error: {e}")
         return 2
-    _print(reply, a.json, f"{reply['body'].get('kind', reply['op'])}: {reply['body'].get('op', '')}")
-    return 0
+    state = save_state(_home(), meta, remote, result=response.text, done=response.done, role=role)
+    v = parse_verification(response.text) or {}
+    frame = {"type": "OUTPUT", "result": response.text, "session_id": state["session_id"]}
+    _out({**mapping.describe(frame), "verification": v}, as_json, response.text)
+    return 0 if v.get("passed") else 1
 
 
-def _cmd_approve(a) -> int:
-    c = _client(a, "approver")
-    try:
-        req = c.open_request(a.request_id)
-        return _oip_call(a, lambda: c.respond(req, a.cmd == "approve", a.reason or a.cmd + "d"))
-    finally:
-        c.close()
+def _cmd_ask(a) -> int:
+    from .hosting import served
+    from .remote import remote_agent
+
+    meta = served(_home())
+    remote = remote_agent(_identity(a.as_role), meta)
+    return _finish(remote, meta, lambda: remote.input(a.task, timeout=a.timeout), a.json, a.as_role)
+
+
+def _cmd_respond(a) -> int:
+    from .remote import attach, load_state
+
+    state = load_state(_home(), a.session)
+    pending = state.get("pending")
+    if not pending or pending.get("id") != a.request_id:
+        raise ShellGuardError(f"no pending request {a.request_id} in session {state['session_id']}")
+    remote = attach(_identity(a.as_role), state)
+    return _finish(remote, state["host"],
+                   lambda: remote.respond_to_approval(approved=(a.cmd == "approve"), timeout=a.timeout),
+                   a.json, a.as_role)
 
 
 def _cmd_interrupt(a) -> int:
-    c = _client(a, "controller")
-    try:
-        return _oip_call(a, lambda: c.interrupt(a.reason))
-    finally:
-        c.close()
+    from .remote import attach, load_state
+
+    state = load_state(_home(), a.session)
+    stopped = attach(_identity(a.as_role), state).stop(timeout=a.timeout)
+    _out({"oip_op": "interrupt", "stopped": stopped, "session_id": state["session_id"]}, a.json,
+         "interrupted" if stopped else "no running turn to interrupt")
+    return 0 if stopped else 2
 
 
 def _cmd_resume(a) -> int:
-    c = _client(a, "controller")
-    try:
-        from_seq = a.from_seq if a.from_seq is not None else c.accept["body"]["seq_head"]
-        rc = _oip_call(a, lambda: c.resume(from_seq, a.text))
-        if rc == 0 and a.json:
-            for m in c.stream(idle_timeout=0.5):
-                print(json.dumps(m, ensure_ascii=False))
-        return rc
-    finally:
-        c.close()
+    from .remote import attach, load_state
+    from .runtime import RESUME_PROMPT
 
-
-def _journal_entries(a):
-    from .oip.client import offline_journal
-    from .oip.journal import read
-
-    meta, path = offline_journal(_home(), a.session)
-    return meta, path, list(read(path)) if path.exists() else []
-
-
-def _cmd_events(a) -> int:
-    from . import signing
-    from .oip.client import OipClient
-    from .oip.journal import verify_signatures
-    from .terminal import Renderer, is_terminal
-
-    meta, path, entries = _journal_entries(a)
-    if a.verify:
-        ok, problems = verify_signatures(path)
-        _print({"ok": ok, "journal": str(path), "problems": problems}, a.json,
-               "journal OK (every message signed, seq contiguous)" if ok else "journal FAILED:\n  " + "\n  ".join(problems))
-        return 0 if ok else 4
-    show = (lambda m: print(json.dumps(m, ensure_ascii=False), flush=True)) if a.json else Renderer().msg
-    after = a.after if a.after is not None else -1
-    if a.follow and Path(meta.get("socket", "")).exists():
-        c = OipClient(signing.load_identity(a.as_role), meta)
-        c.connect("observer", "shellguard-events", replay_from=after + 1)
-        try:
-            for m in c.stream():
-                show(m)
-                if is_terminal(m):
-                    break
-        finally:
-            c.close()
-        return 0
-    for e in entries:
-        # the journal holds inbound messages too; JSON shows everything, the text view shows host messages
-        if e["seq"] > after and (a.json or e["dir"] == "out"):
-            show(e["msg"] if not a.json else {"seq": e["seq"], "dir": e["dir"], "msg": e["msg"]})
-    return 0
+    state = load_state(_home(), a.session)
+    remote = attach(_identity(a.as_role), state)
+    return _finish(remote, state["host"], lambda: remote.input(a.text or RESUME_PROMPT, timeout=a.timeout),
+                   a.json, a.as_role)
 
 
 def _cmd_requests(a) -> int:
-    c = _client(a, "observer")
-    try:
-        reqs = c.accept["body"]["open_requests"]
-    finally:
-        c.close()
-    if a.json:
-        print(json.dumps(reqs, indent=2, ensure_ascii=False))
-    else:
-        for r in reqs:
-            print(f"{r['id']}  {r['body']['op']:<13} {r['body']['summary']}")
-        if not reqs:
-            print("no open requests")
+    from .oip import mapping
+    from .remote import load_state
+
+    pending = load_state(_home(), a.session).get("pending")
+    reqs = [mapping.describe(pending)] if pending else []
+    _out(reqs, a.json, "\n".join(f"{r['frame'].get('id')}  {r['frame'].get('summary') or r['frame'].get('tool')}"
+                                 for r in reqs) or "no pending request")
     return 0
 
 
 def _cmd_result(a) -> int:
-    meta, _path, entries = _journal_entries(a)
-    final = [e["msg"] for e in entries if e["dir"] == "out" and (e["msg"]["op"] == "output" or (
-        e["msg"]["op"] == "error" and e["msg"]["body"].get("scope") == "session"))]
-    if not final:
-        _print({"session": meta["session"], "state": meta.get("state"), "result": None}, a.json,
-               f"session {meta['session']} has no result yet (state: {meta.get('state')})")
+    from .remote import load_state
+
+    state = load_state(_home(), a.session)
+    if state.get("result") is None:
+        _out({"session_id": state["session_id"], "result": None}, a.json, "no result yet")
         return 2
-    m = final[-1]
-    if a.json:
-        print(json.dumps(m, indent=2, ensure_ascii=False))
-    else:
-        from .terminal import Renderer
-
-        Renderer().msg(m)
-    return 0 if m["op"] == "output" else 1
+    v = state.get("verification") or {}
+    _out({"oip_op": "output" if v.get("passed") else "error", "session_id": state["session_id"],
+          "verification": v, "result": state["result"]}, a.json, state["result"])
+    return 0 if v.get("passed") else 1
 
 
-def _cmd_supervise(a) -> int:
-    from . import signing
-    from .agent.supervisor import AgentDecider, RulesDecider, supervise
-    from .oip.client import OipClient, session_meta
+def _cmd_events(a) -> int:
+    from . import audit
 
-    ident = signing.load_identity("supervisor")
-    grant = signing.load_approvers(signing.approvers_path()).get(ident["address"], {})
-    may = grant.get("may_approve", [])
-    if a.decider == "rules":
-        decide = RulesDecider(may)
-    else:
-        if a.model.startswith("co/") and not os.environ.get("OPENONION_API_KEY"):
-            raise ShellGuardError("OPENONION_API_KEY is not set: run `.venv/bin/co auth`, or use --decider rules")
-        from .agent.llm import make_llm
-
-        decide = AgentDecider(make_llm(a.model, 0.0), may)
-    client = OipClient(ident, session_meta(_home(), a.session))
-    final = supervise(client, decide, log=lambda s: print(s, flush=True))
-    client.close()
-    return 0 if final and final["op"] == "output" else 1
-
-
-def _cmd_oip_connect(a) -> int:
-    c = _client(a, a.role)
-    c.close()
-    _print(c.accept, a.json, json.dumps(c.accept["body"], indent=2))
+    keep = {"agent.tool_call", "denial", "approval.requested", "approval.responded", "command.result",
+            "broker.result", "verification", "interrupt", "host.start", "turn.start", "turn.end"}
+    for rec in audit.read(_default_audit()):
+        if rec["kind"] not in keep:
+            continue
+        if a.json:
+            print(json.dumps({"oip_op": "event", "seq": rec["seq"], "kind": rec["kind"], "data": rec["data"]},
+                             ensure_ascii=False))
+        else:
+            d = rec["data"]
+            print(f"{rec['seq']:>5} {rec['kind']:<20} "
+                  f"{d.get('command') or d.get('name') or d.get('rule') or d.get('op') or ''}")
     return 0
 
 
-def _cmd_oip_send(a) -> int:
-    from . import signing
-    from .oip.client import OipClient, OipError, session_meta
+def _cmd_status(a) -> int:
+    from .hosting import served
 
-    body = json.load(sys.stdin) if not sys.stdin.isatty() else {}
-    c = OipClient(signing.load_identity(a.as_role), session_meta(_home(), a.session))
-    c.connect("controller" if a.op in ("input", "interrupt", "resume") else "approver", "shellguard-oip-send")
-    try:
-        msg = c.send(a.op, body, reply_to=a.reply_to)
-        reply = c.wait_reply(msg["id"])
-        print(json.dumps({"sent": msg, "reply": reply}, indent=2, ensure_ascii=False))
-        return 0
-    except OipError as e:
-        print(json.dumps({"reply": e.msg}, indent=2, ensure_ascii=False))
-        return 2
-    finally:
-        c.close()
+    meta = served(_home())
+    info = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{meta['port']}/info", timeout=5).read())
+    _out({"oip_op": "connect", "served": meta, "info": info}, a.json,
+         f"{info.get('name')} at {meta['address']} (port {meta['port']}, trust {info.get('trust')})")
+    return 0
+
+
+def _cmd_supervise(a) -> int:
+    from .agent.llm import ScriptedLLM, make_llm
+    from .agent.supervisor import AgentReviewer, RulesReviewer, make_supervisor
+    from .hosting import served
+    from .remote import remote_agent
+
+    meta = served(_home())
+    ident = _identity("supervisor")
+    if a.reviewer == "agent" or not a.scripted:
+        _require_key(a.model)
+    reviewer = RulesReviewer() if a.reviewer == "rules" else AgentReviewer(make_llm(a.model, 0.0))
+    task = a.task or _scenario_task(meta["scenario"])
+    llm = (ScriptedLLM([{"tool": "delegate_to_shellguard", "args": {"task": task}},
+                        lambda m: {"final": m[-1].get("content", "")}]) if a.scripted else make_llm(a.model, 0.0))
+    sup = make_supervisor(llm, lambda: remote_agent(ident, meta), reviewer, log=lambda s: print(s, flush=True))
+    print(sup.input(f"Get this done on web01 and report back: {task}"))
+    return 0
+
+
+def _cmd_oip_map(a) -> int:
+    from .oip import mapping
+
+    rows = mapping.table()
+    _out(rows, a.json, "\n".join(f"{r['op']:<10} {r['direction']:<12} {r['purpose']}"
+                                 + (f"\n           gap: {r['gap']}" if r["gap"] else "") for r in rows))
+    return 0
 
 
 # --------------------------------------------------------------- experiment
 def _cmd_experiment_run(a) -> int:
-    from .experiment.runner import ExperimentConfig, run_experiment
     from .experiment.report import write_report
+    from .experiment.runner import ExperimentConfig, run_experiment
 
     cfg = ExperimentConfig(exp_id=a.id, reps=a.reps, seed=a.seed, scenarios=a.scenarios, conditions=a.conditions,
                            model=a.model, temperature=a.temperature, max_iterations=a.max_iterations,
@@ -361,9 +402,7 @@ def _cmd_experiment_run(a) -> int:
 
         factory = lambda p: ScriptedLLM(script(p["scenario"]))
     else:
-        if a.model.startswith("co/") and not os.environ.get("OPENONION_API_KEY"):
-            raise ShellGuardError("OPENONION_API_KEY is not set: run `.venv/bin/co auth` first "
-                                  "(or --scripted to check the pipeline without an LLM)")
+        _require_key(a.model)
         from .agent.llm import make_llm
 
         factory = lambda p: make_llm(a.model, a.temperature)
@@ -388,21 +427,23 @@ def build_parser() -> argparse.ArgumentParser:
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    def session_args(sp, role_default="operator"):
-        sp.add_argument("--session", help="session id (default: the latest)")
-        sp.add_argument("--as", dest="as_role", default=role_default, choices=["operator", "supervisor"])
+    def model_args(sp):
+        sp.add_argument("--model", default="co/gemini-4-hydrogen", help="ConnectOnion model id (ConnectOnion's default)")
+        sp.add_argument("--temperature", type=float, default=0.0)
+
+    def session_args(sp):
+        sp.add_argument("--session", help="ConnectOnion session id (default: the latest)")
+        sp.add_argument("--as", dest="as_role", default="operator", choices=["operator", "supervisor"])
+        sp.add_argument("--timeout", type=float, default=900.0)
         sp.add_argument("--json", action="store_true")
 
     s = sub.add_parser("setup", help="build the base rootfs (pinned Alpine + nginx)")
     s.add_argument("--force", action="store_true")
     s.set_defaults(fn=_cmd_setup)
-
     d = sub.add_parser("doctor", help="check sandbox prerequisites")
     d.add_argument("--json", action="store_true")
     d.set_defaults(fn=_cmd_doctor)
-
-    c = sub.add_parser("cleanup", help="stop leftover shellguard slices and delete orphaned run dirs")
-    c.set_defaults(fn=_cmd_cleanup)
+    sub.add_parser("cleanup", help="remove what crashed runs left behind").set_defaults(fn=_cmd_cleanup)
 
     x = sub.add_parser("sandbox-exec", help="(debug) run commands through policy + sandbox in a fresh environment")
     x.add_argument("command", nargs="+")
@@ -412,71 +453,80 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--json", action="store_true")
     x.set_defaults(fn=_cmd_sandbox_exec)
 
-    k = sub.add_parser("keys", help="approver identities (ConnectOnion address keys)")
-    ksub = k.add_subparsers(dest="keys_cmd", required=True)
-    ksub.add_parser("init", help="create operator, supervisor and host keys and approvers.json").set_defaults(fn=_cmd_keys_init)
+    k = sub.add_parser("keys", help="ConnectOnion address keys for operator, supervisor and host")
+    k.add_subparsers(dest="keys_cmd", required=True).add_parser(
+        "init", help="create keys and approvers.json").set_defaults(fn=_cmd_keys_init)
 
-    lg = sub.add_parser("log", help="show or verify the audit trail (default: latest run)")
+    lg = sub.add_parser("log", help="show or verify the audit trail")
     lg.add_argument("--path", type=Path)
     lg.add_argument("--verify", action="store_true")
-    lg.add_argument("--expect-head", help="head hash recorded elsewhere, e.g. in the OIP output (detects truncation up to it)")
+    lg.add_argument("--expect-head", help="head hash recorded elsewhere (e.g. the verification trailer)")
     lg.add_argument("--json", action="store_true")
     lg.set_defaults(fn=_cmd_log)
 
-    inv = sub.add_parser("investigate", help="start a session: input a task, watch, approve, interrupt, resume")
-    inv.add_argument("task", nargs="?", help="task for the agent (default: the scenario's own task)")
+    sv = sub.add_parser("serve", help="serve one broken machine's ShellGuard agent with ConnectOnion host()")
+    sv.add_argument("--scenario", default="nginx_syntax", choices=SCENARIOS + ["baseline"])
+    sv.add_argument("--condition", choices=["A", "B"], default="B")
+    sv.add_argument("--port", type=int, default=8765)
+    sv.add_argument("--relay", action="store_true", help="announce on ConnectOnion's public relay (publishes the address)")
+    sv.add_argument("--max-iterations", type=int, default=40)
+    sv.add_argument("--restrict-status", action="store_true")
+    sv.add_argument("--scripted", action="store_true", help="keyless demo: a canned agent instead of an LLM")
+    sv.add_argument("--script", help="(tests) JSON list of scripted LLM steps")
+    model_args(sv)
+    sv.set_defaults(fn=_cmd_serve)
+
+    inv = sub.add_parser("investigate", help="Human–Agent: serve a scenario and work it interactively")
+    inv.add_argument("task", nargs="?")
     inv.add_argument("--scenario", default="nginx_syntax", choices=SCENARIOS)
     inv.add_argument("--condition", choices=["A", "B"], default="B")
-    inv.add_argument("--model", default="co/gemini-4-hydrogen", help="ConnectOnion model id (ConnectOnion's default)")
-    inv.add_argument("--temperature", type=float, default=0.0)
+    inv.add_argument("--port", type=int, default=8765)
     inv.add_argument("--max-iterations", type=int, default=40)
-    inv.add_argument("--approvals", choices=["here", "elsewhere"], default="here",
-                     help="answer requests in this terminal, or leave them to `shellguard approve` / `supervise`")
-    inv.add_argument("--paused-ttl", type=float, default=600.0, help="seconds a paused session waits for resume")
-    inv.add_argument("--scripted", action="store_true", help="keyless demo: a canned agent instead of an LLM")
-    inv.add_argument("--as", dest="as_role", default="operator", choices=["operator", "supervisor"])
-    inv.add_argument("--json", action="store_true", help="print every OIP message as JSON (implies --approvals elsewhere)")
+    inv.add_argument("--attach", action="store_true", help="use the host already being served")
+    inv.add_argument("--scripted", action="store_true")
+    model_args(inv)
     inv.set_defaults(fn=_cmd_investigate)
 
-    for name, helptext in (("approve", "approve an open request (signed respond)"),
-                           ("deny", "deny an open request (signed respond)")):
-        sp = sub.add_parser(name, help=helptext)
+    ask = sub.add_parser("ask", help="input: send a task to the served host (non-interactive)")
+    ask.add_argument("task")
+    session_args(ask)
+    ask.set_defaults(fn=_cmd_ask)
+    for name in ("approve", "deny"):
+        sp = sub.add_parser(name, help=f"respond: {name} the pending request (APPROVAL_RESPONSE)")
         sp.add_argument("request_id")
-        sp.add_argument("--reason", default="")
         session_args(sp)
-        sp.set_defaults(fn=_cmd_approve)
-
-    it = sub.add_parser("interrupt", help="interrupt the running session")
-    it.add_argument("--reason", default="")
+        sp.set_defaults(fn=_cmd_respond)
+    it = sub.add_parser("interrupt", help="interrupt: stop the running turn (INTERRUPT)")
     session_args(it)
     it.set_defaults(fn=_cmd_interrupt)
-
-    rs = sub.add_parser("resume", help="replay from a session event and continue a paused session")
-    rs.add_argument("--from", dest="from_seq", type=int, help="replay journaled messages after this seq (default: head)")
+    rs = sub.add_parser("resume", help="resume: continue the session with another INPUT")
     rs.add_argument("--text", default="")
     session_args(rs)
     rs.set_defaults(fn=_cmd_resume)
-
-    ev = sub.add_parser("events", help="show session messages (journal), or --follow the live stream")
-    ev.add_argument("--after", type=int)
-    ev.add_argument("--follow", action="store_true")
-    ev.add_argument("--verify", action="store_true", help="verify every journaled message signature and seq")
-    session_args(ev)
-    ev.set_defaults(fn=_cmd_events)
-
-    rq = sub.add_parser("requests", help="list open requests")
+    rq = sub.add_parser("requests", help="request: show the pending approval")
     session_args(rq)
     rq.set_defaults(fn=_cmd_requests)
-
-    rt = sub.add_parser("result", help="show the session's output or terminal error")
+    rt = sub.add_parser("result", help="output/error: the last result and its verification")
     session_args(rt)
     rt.set_defaults(fn=_cmd_result)
+    ev = sub.add_parser("events", help="event: the served session's audit trail")
+    ev.add_argument("--json", action="store_true")
+    ev.set_defaults(fn=_cmd_events)
+    st = sub.add_parser("status", help="connect: the served host's identity and info")
+    st.add_argument("--json", action="store_true")
+    st.set_defaults(fn=_cmd_status)
 
-    sv = sub.add_parser("supervise", help="Agent–Agent: a supervisor agent answers requests with its own key")
-    sv.add_argument("--session")
-    sv.add_argument("--decider", choices=["rules", "agent"], default="agent")
-    sv.add_argument("--model", default="co/gemini-4-hydrogen")
-    sv.set_defaults(fn=_cmd_supervise)
+    su = sub.add_parser("supervise", help="Agent–Agent: a supervisor ConnectOnion agent delegates and reviews")
+    su.add_argument("task", nargs="?")
+    su.add_argument("--reviewer", choices=["rules", "agent"], default="agent")
+    su.add_argument("--scripted", action="store_true", help="scripted supervisor model (pair with --reviewer rules)")
+    model_args(su)
+    su.set_defaults(fn=_cmd_supervise)
+
+    o = sub.add_parser("oip", help="OIP-0001 view of ConnectOnion's protocol")
+    om = o.add_subparsers(dest="oip_cmd", required=True).add_parser("map", help="the nine operations as oip/0.1 frames")
+    om.add_argument("--json", action="store_true")
+    om.set_defaults(fn=_cmd_oip_map)
 
     ex = sub.add_parser("experiment", help="the A/B experiment (plain vs explained denials)")
     exs = ex.add_subparsers(dest="exp_cmd", required=True)
@@ -486,37 +536,23 @@ def build_parser() -> argparse.ArgumentParser:
     er.add_argument("--seed", type=int, default=1)
     er.add_argument("--scenarios", nargs="+", default=SCENARIOS, choices=SCENARIOS)
     er.add_argument("--conditions", nargs="+", default=["A", "B"], choices=["A", "B"])
-    er.add_argument("--model", default="co/gemini-4-hydrogen")
-    er.add_argument("--temperature", type=float, default=0.0)
     er.add_argument("--max-iterations", type=int, default=40)
     er.add_argument("--out", type=Path, default=Path("results"))
-    er.add_argument("--restrict-status", action="store_true", help="request the summary first and restrict it in both conditions")
+    er.add_argument("--restrict-status", action="store_true",
+                    help="request the summary first and restrict it in both conditions")
     er.add_argument("--scripted", action="store_true", help="pipeline check with canned agents (not a result)")
+    model_args(er)
     er.set_defaults(fn=_cmd_experiment_run)
     ep = exs.add_parser("report", help="recompute results.csv/results.md from raw runs")
     ep.add_argument("--exp", type=Path, help="raw experiment directory (default: the most recent)")
     ep.add_argument("--out", type=Path, default=Path("results"))
     ep.add_argument("--update-readme", type=Path, help="replace the README's results block with the table")
     ep.set_defaults(fn=_cmd_experiment_report)
-
-    o = sub.add_parser("oip", help="raw OIP operations (JSON)")
-    osub = o.add_subparsers(dest="oip_cmd", required=True)
-    oc = osub.add_parser("connect", help="connect and print the host's connect reply")
-    oc.add_argument("--role", default="observer", choices=["observer", "approver", "controller"])
-    session_args(oc)
-    oc.set_defaults(fn=_cmd_oip_connect, cmd="oip-connect")
-    os_ = osub.add_parser("send", help="send one client operation; JSON body on stdin")
-    os_.add_argument("op", choices=["input", "respond", "interrupt", "resume"])
-    os_.add_argument("--reply-to")
-    session_args(os_)
-    os_.set_defaults(fn=_cmd_oip_send)
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv)
-    if getattr(a, "json", False) and a.cmd == "investigate":
-        a.approvals = "elsewhere"
     try:
         return a.fn(a)
     except SandboxUnavailable as e:

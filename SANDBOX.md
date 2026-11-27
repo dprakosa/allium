@@ -251,16 +251,23 @@ process (`shellguard/broker/`).
 * **Argument checks.** Paths must stay inside `/etc/nginx`. Files are capped
   at 64 KiB. The broker refuses `load_module`, embedded interpreters,
   `user root`, and `include` of files outside `/etc/nginx`.
-* **Approvals.** A mutating operation needs a signed approval, created with
-  ConnectOnion address keys (`shellguard/signing.py`, **PROVISIONAL**
-  encoding). The approval binds the operation, a SHA-256 of the exact
-  arguments, a request id, an approver address and an expiry. The broker
-  verifies the signature itself, refuses expired or reused approvals, and
-  then decides authority from `approvers.json`.
+* **Approvals.** The request travels as ConnectOnion's `approval_needed`.
+  The answer is ConnectOnion's `APPROVAL_RESPONSE`, which only the
+  authenticated session owner can give. The session host then signs an
+  attestation with its ConnectOnion address key (`shellguard/signing.py`).
+  The attestation binds the operation, a SHA-256 of the exact arguments, a
+  request id, the approver's address and an expiry.
+
+  The broker checks four things:
+  * the signature, and that the attester is the trusted host (`attesters` in
+    `approvers.json`);
+  * expiry;
+  * single use;
+  * and, separately, the approver's grant.
 
   By default the operator may approve every mutating operation; the supervisor
-  may approve `apply_config` and `reload_nginx` but **not** `stop_service`.
-  A valid signature from an unlisted key is refused: identity is not
+  may approve `apply_config` and `reload_nginx` but **not** `stop_service`. An
+  authenticated approver without a grant is refused: identity is not
   authority.
 * **Limitation.** The broker and the session host run as the same Unix user,
   so the separation between those two processes is by process boundary, not

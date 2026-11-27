@@ -523,7 +523,7 @@ def cleanup_stale() -> list[str]:
     live: set[str] = set()
     if rd.exists():
         for child in rd.iterdir():
-            if not child.is_dir() or child.name == "oip":  # oip/ holds live session sockets
+            if not child.is_dir():
                 continue
             (live if _owner_alive(child) else stale).add(child.name)
     for unit in systemd.list_units(f"{config.SLICE_PREFIX}-*"):

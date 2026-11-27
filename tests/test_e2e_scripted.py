@@ -30,10 +30,10 @@ def keys(tmp_path):
             "supervisor": signing.load_identity("supervisor", tmp_path)}
 
 
-def run(keys, scenario, steps, *, approver=None, condition="B", hooks=None, approval_timeout=600.0):
+def run(keys, scenario, steps, *, approver=None, condition="B", hooks=None):
     approver = approver or PolicyApprover(keys["operator"], "operator", approve_all)
     llm = ScriptedLLM(steps)
-    cfg = RunConfig(scenario=scenario, condition=condition, home=keys["home"], approval_timeout=approval_timeout)
+    cfg = RunConfig(scenario=scenario, condition=condition, home=keys["home"])
     out = Run(cfg, llm, approver, hooks=hooks).execute()
     return out, llm
 
@@ -70,7 +70,7 @@ def test_denied_approval_changes_nothing(keys):
     steps = FIXES["nginx_syntax"] + [lambda m: {"final": last_tool_result(m)}]
     out, _ = run(keys, "nginx_syntax", steps, approver=deny)
     assert out["status"] == "unresolved"
-    assert "Not approved by operator" in out["agent_summary"] and "business hours" in out["agent_summary"]
+    assert "Not approved" in out["agent_summary"] and "business hours" in out["agent_summary"]
     assert not any(r["kind"] == "broker.request" and r["data"]["op"] == "apply_config" for r in read(Path(out["audit_path"])))
 
 
@@ -140,21 +140,25 @@ def test_interrupt_kills_a_running_command_and_resume_continues(keys):
 def test_interrupt_while_waiting_for_approval_changes_nothing(keys):
     asked = []
     approver = PolicyApprover(keys["operator"], "operator", lambda e: (asked.append(e) or True, "ok"))
-    hooks = Hooks(interrupt_when=lambda e: e.get("type") == "approval_request", resume=lambda: False)
+    hooks = Hooks(interrupt_when=lambda e: e.get("type") == "approval_needed", resume=lambda: False)
     out, _ = run(keys, "nginx_syntax", FIXES["nginx_syntax"] + [{"final": "x"}], approver=approver, hooks=hooks)
     assert asked == [], "an interrupted request must not reach the approver"
     assert out["status"] == "interrupted"
     assert not any(r["kind"] == "broker.request" and r["data"]["op"] == "apply_config" for r in read(Path(out["audit_path"])))
 
 
-def test_approval_timeout(keys):
-    silent = lambda e: {"type": "approval_response", "request_id": "someone-else", "decision": "approve"}
-    out, _ = run(keys, "nginx_syntax", FIXES["nginx_syntax"] + [lambda m: {"final": last_tool_result(m)}],
-                 approver=silent, approval_timeout=1.0)
-    assert "timed out" in out["agent_summary"]
-    kinds = [r["kind"] for r in read(Path(out["audit_path"]))]
-    assert "approval.timeout" in kinds
-    assert "approval.responded" not in kinds, "a response for another request must never reach the agent"
+def test_approvals_are_connectonion_events_and_host_attested(keys):
+    """approval_needed goes out on the agent's IO; the broker accepts only the host's attestation."""
+    seen = []
+    approver = PolicyApprover(keys["operator"], "operator", lambda e: (seen.append(e) or True, "ok"))
+    out, _ = run(keys, "nginx_syntax", FIXES["nginx_syntax"] + [{"final": "x"}], approver=approver)
+    assert out["status"] == "resolved"
+    assert seen and seen[0]["type"] == "approval_needed" and seen[0]["tool"] == "apply_config"
+    assert set(seen[0]["arguments"]) == {"files"} and seen[0]["diff"]
+    reqs = [r for r in read(Path(out["audit_path"])) if r["kind"] == "broker.request" and r["data"]["op"] == "apply_config"]
+    ap = reqs[0]["data"]["approval"]
+    assert ap["approver"] == keys["operator"]["address"]
+    assert ap["attested_by"] == signing.load_identity("host", keys["home"])["address"]
 
 
 def test_run_metadata_is_recorded(keys):

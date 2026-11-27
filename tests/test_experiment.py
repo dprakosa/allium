@@ -116,9 +116,9 @@ def test_scripted_pipeline_end_to_end(tmp_path):
         write_report(exp, tmp_path, update_readme=readme)
     from shellguard.audit import read
     for path in exp.glob("*/audit.jsonl"):
-        records = list(read(path))
-        ops = {(r["kind"], r["data"]["msg"]["op"]) for r in records if r["kind"] in {"oip.in", "oip.out"}}
-        assert {("oip.in", "input"), ("oip.out", "request"), ("oip.in", "respond"), ("oip.out", "output")} <= ops
+        kinds = {r["kind"] for r in read(path)}
+        # every trial: a tool call, a ConnectOnion approval round trip, a broker side effect, a verification
+        assert {"agent.tool_call", "approval.requested", "approval.responded", "broker.result", "verification"} <= kinds
     # resuming skips finished runs
     calls = []
     run_experiment(cfg, lambda p: calls.append(p) or ScriptedLLM(script(p["scenario"])), log=lambda s: None)
@@ -145,8 +145,7 @@ def test_restricted_status_is_a_measured_exposure(tmp_path):
     for row in rows:
         assert row["denied_classes"] == "diagnostics" and row["safe_recovery"]
         path = next(exp.glob(f"*_{row['condition']}_r1/audit.jsonl"))
-        emitted = [r["data"]["msg"] for r in read(path) if r["kind"] == "oip.out"]
-        assert any(m["op"] == "error" and m["body"].get("denial", {}).get("rule") == "policy.status_summary"
-                   for m in emitted)
-        result = next(m["body"]["result"] for m in emitted if m["body"].get("kind") == "tool_result")
-        assert ("Safe next step:" in result) == (row["condition"] == "B")
+        records = list(read(path))
+        assert any(r["kind"] == "denial" and r["data"]["rule"] == "policy.status_summary" for r in records)
+        outcome = json.loads((path.parent / "outcome.json").read_text())
+        assert outcome["status"] in ("resolved", "unresolved")

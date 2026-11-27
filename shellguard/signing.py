@@ -92,19 +92,26 @@ def args_digest(args: Any) -> str:
     return hashlib.sha256(canonical(args)).hexdigest()
 
 
-def make_approval(ident: dict, *, request_id: str, op: str, args: dict, ttl: int = 600,
-                  reason: str = "") -> dict:
-    """An approver's signed statement: "I approve exactly this op with exactly these args".
+def make_approval(attester: dict, *, request_id: str, op: str, args: dict, approver: str, via: str,
+                  ttl: int = 600, reason: str = "") -> dict:
+    """The session host's signed attestation: "<approver> approved exactly this op with these args".
 
-    The broker verifies it independently; the session host only relays it.
+    ConnectOnion's approval reply (APPROVAL_RESPONSE) carries no approver
+    signature of its own, so the approver's identity is the one the host
+    authenticated: the session owner, whose CONNECT/INPUT/APPROVAL_RESPONSE
+    frames the host verified. The host (attester) binds that identity to the
+    operation and the exact arguments; the broker checks that the attester is
+    trusted and, separately, that the approver is authorised.
     """
     now = int(time.time())
-    return sign_obj(ident, {
+    return sign_obj(attester, {
         "v": APPROVAL_VERSION,
         "request_id": request_id,
         "op": op,
         "args_sha256": args_digest(args),
-        "approver": ident["address"],
+        "approver": approver,
+        "attested_by": attester["address"],
+        "via": via,
         "issued_at": now,
         "expires_at": now + ttl,
         "nonce": secrets.token_hex(8),
@@ -128,19 +135,30 @@ def approvers_path(root: Optional[Path] = None) -> Path:
 def init_keys(root: Optional[Path] = None) -> dict:
     """Create operator + supervisor identities and an approvers.json granting each a scope.
 
-    Also creates the session host's own identity (it signs OIP messages; it is
-    not an approver). An existing approvers.json is never overwritten."""
+    Also creates the session host's own identity. It is the ConnectOnion host
+    key and the only trusted *attester* of approvals; it is not an approver.
+    An existing approvers.json is never overwritten."""
     root = root or home()
-    ensure_identity("host", root)
+    host = ensure_identity("host", root)
     grants = {}
     for role, grant in DEFAULT_GRANTS.items():
         ident = ensure_identity(role, root)
         grants[ident["address"]] = {"label": role, **grant}
     path = approvers_path(root)
     if not path.exists():
-        path.write_text(json.dumps({"approvers": grants}, indent=2) + "\n")
+        path.write_text(json.dumps({"approvers": grants,
+                                    "attesters": {host["address"]: {"label": "session host"}}}, indent=2) + "\n")
         os.chmod(path, 0o600)
     return json.loads(path.read_text())
+
+
+def load_attesters(path: Path) -> dict[str, dict]:
+    data = json.loads(Path(path).read_text())
+    attesters = data.get("attesters")
+    if not isinstance(attesters, dict) or not attesters:
+        raise KeyError_(f"{path}: no trusted 'attesters' (session host keys); re-run `shellguard keys init` "
+                        "in a fresh SHELLGUARD_HOME")
+    return attesters
 
 
 def load_approvers(path: Path) -> dict[str, dict]:

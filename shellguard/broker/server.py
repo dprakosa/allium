@@ -179,7 +179,8 @@ class Broker:
             check = ops.validate(op, args, self.scenario)
             if check.ok:
                 approvers = signing.load_approvers(self.approvers_path)
-                check = ops.verify_approval(op, args, approval, approvers, self.used)
+                attesters = signing.load_attesters(self.approvers_path)
+                check = ops.verify_approval(op, args, approval, approvers, self.used, attesters)
             if not check.ok:
                 self.audit.append("denial", **check.denial.to_dict())
                 return {"id": rid, "ok": False, "denial": check.denial.to_dict()}
@@ -243,6 +244,7 @@ def main(argv: list[str] | None = None) -> int:
     _die_with_parent()
     env = Environment.attach(a.run_id, a.pid, a.scenario)
     signing.load_approvers(a.approvers)  # fail fast and loudly if the policy is missing
+    signing.load_attesters(a.approvers)
     broker = Broker(env, a.approvers, AuditLog(a.audit, actor="broker"))
     if a.socket.exists():
         a.socket.unlink()

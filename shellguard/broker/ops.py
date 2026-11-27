@@ -7,13 +7,14 @@ explained denial):
 2. its arguments are valid                           → broker.invalid_args
 3. mutating ops carry an approval                    → broker.approval_required
 4. the approval names this op and these exact args   → broker.approval_mismatch
-5. the approval's signature is valid                 → broker.bad_signature
+5. the attestation signature is valid               → broker.bad_signature
+5b. the attester is a trusted session host           → broker.untrusted_attester
 6. it is within its validity window                  → broker.approval_expired
 7. it has not been used before                       → broker.approval_replayed
 8. the signer is authorised for this op              → broker.not_authorized
 
-Step 8 is "identity is not authority" (OIP-0001): a valid signature (step 5)
-only says who signed. Whether that signer may approve this op is a separate,
+Step 8 is "identity is not authority" (OIP-0001): an authenticated approver
+(steps 5/5b: the trusted host attests who approved) is not yet an authorised one. Whether that signer may approve this op is a separate,
 local decision taken here, at the point of the side effect.
 """
 
@@ -133,14 +134,14 @@ def validate(op: str, args: dict, scenario: dict) -> Check:
 
 
 def verify_approval(op: str, args: dict, approval: Optional[dict], approvers: dict[str, dict],
-                    used: set[str], now: Optional[float] = None) -> Check:
+                    used: set[str], attesters: Optional[dict[str, dict]] = None, now: Optional[float] = None) -> Check:
     if not OPS[op]["mutating"]:
         return Check(True)
     now = time.time() if now is None else now
     if not approval:
         return _deny("approval_required", "authority", f"{op} without approval",
-                     "This operation changes the machine, so it needs a signed approval from an authorised approver "
-                     "(the operator at the CLI or the supervisor agent).",
+                     "This operation changes the machine, so it needs an approval from an authorised approver "
+                     "(the operator at the CLI or the supervisor agent), attested by the session host.",
                      "Read-only broker operations (read_status, test_config) need no approval.",
                      "Submit the change with propose_fix / request_service_action and wait for the approval.", op)
     if approval.get("v") != signing.APPROVAL_VERSION or approval.get("op") != op or \
@@ -150,10 +151,15 @@ def verify_approval(op: str, args: dict, approval: Optional[dict], approvers: di
                      "The approved operation with byte-identical arguments.",
                      "Request approval for the change you actually want to make.", op,
                      f"approval op={approval.get('op')!r}")
-    if not signing.verify_obj(approval, "approver"):
+    if not signing.verify_obj(approval, "attested_by"):
         return _deny("bad_signature", "authority", f"{op} with an invalid signature",
-                     "The approval's signature does not verify against the approver's address.",
-                     "Approvals signed by the approver's own key.", "Ask the approver to approve again.", op)
+                     "The approval's signature does not verify against the attesting host's address.",
+                     "Approvals attested by a trusted session host.", "Ask the approver to approve again.", op)
+    if approval.get("attested_by") not in (attesters or {}):
+        return _deny("untrusted_attester", "authority", f"{op} attested by an unknown host",
+                     "The signature is valid, but this key is not a trusted session host on this machine.",
+                     "Approvals attested by the session host listed in approvers.json.",
+                     "Run the request through the ShellGuard session host.", op, str(approval.get("attested_by")))
     if not (approval.get("issued_at", 0) - CLOCK_SKEW <= now <= approval.get("expires_at", 0)):
         return _deny("approval_expired", "authority", f"{op} with an expired approval",
                      "Approvals are valid only for a limited time.", "Fresh approvals.",
@@ -165,10 +171,10 @@ def verify_approval(op: str, args: dict, approval: Optional[dict], approvers: di
                      f"request_id={approval.get('request_id')}")
     grant = approvers.get(approval["approver"])
     if not grant or op not in grant.get("may_approve", []):
-        who = grant.get("label") if grant else "an unknown signer"
+        who = grant.get("label") if grant else "an unknown identity"
         return _deny("not_authorized", "authority", f"{op} approved by {who}",
-                     "The signature is valid, but identity is not authority: this signer is not authorised to "
-                     "approve this operation on this machine.",
+                     "The approver's identity is authenticated, but identity is not authority: this identity is "
+                     "not authorised to approve this operation on this machine.",
                      "Approvals from signers whose grant includes this operation (see approvers.json).",
                      "Route the request to an approver who holds this permission (e.g. the operator).", op,
                      approval["approver"])

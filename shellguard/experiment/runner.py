@@ -31,9 +31,8 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from .. import __version__, signing
-from ..oip.client import OipClient, session_meta
-from ..oip.host import OipHost
-from ..runtime import RunConfig, _git_sha, source_digest
+from ..agent.approvers import PolicyApprover
+from ..runtime import Run, RunConfig, _git_sha, source_digest
 from ..sandbox import rootfs
 from ..sandbox.env import SCENARIO_ROOT
 
@@ -79,10 +78,12 @@ def _experiment_home(d: Path) -> Path:
     if not (home / "approvers.json").exists():
         home.mkdir(parents=True, exist_ok=True)
         ident = signing.ensure_identity("experiment-approver", home)
-        signing.ensure_identity("host", home)
-        (home / "approvers.json").write_text(json.dumps({"approvers": {ident["address"]: {
-            "label": "experiment-approver", "may_approve": ["apply_config", "reload_nginx", "stop_service"],
-            "may_control": True}}}, indent=2) + "\n")
+        host = signing.ensure_identity("host", home)
+        (home / "approvers.json").write_text(json.dumps({
+            "approvers": {ident["address"]: {"label": "experiment-approver",
+                                             "may_approve": ["apply_config", "reload_nginx", "stop_service"],
+                                             "may_control": True}},
+            "attesters": {host["address"]: {"label": "session host"}}}, indent=2) + "\n")
     return home
 
 
@@ -98,45 +99,16 @@ def run_experiment(cfg: ExperimentConfig, llm_factory: Callable[[dict], object],
         return _run_locked(cfg, llm_factory, log, d)
 
 
-def _session(rc: RunConfig, llm, ident, task: str) -> dict:
-    host = OipHost(rc, llm, linger=0).start()
-    client = OipClient(ident, session_meta(host.home, host.session))
-    try:
-        client.connect("controller", "experiment")
-        client.input(task)
-        deadline = time.monotonic() + 1800
-        while time.monotonic() < deadline:
-            msg = client.recv(timeout=1)
-            if msg is None:
-                if host.done.is_set() or client.closed.is_set():
-                    break
-                continue
-            if msg["op"] == "request":
-                client.respond(msg, True, "approved by the experiment policy")
-            elif msg["op"] == "output" or (msg["op"] == "error" and msg["body"]["scope"] == "session"):
-                outcome = host.wait(15)
-                if not outcome or "audit_path" not in outcome:
-                    raise RuntimeError(msg["body"].get("message", "session ended without a run outcome"))
-                return {**outcome, "session": host.session}
-        raise RuntimeError("experiment session ended without a signed terminal message")
-    finally:
-        client.close()
-        if host.run_thread is None:
-            host.close()
-        elif not host.done.is_set():
-            host.abort()
-            host.wait(30)
-
-
 def _run_locked(cfg, llm_factory, log, d):
     home = _experiment_home(d)
-    approver_ident = signing.load_identity("experiment-approver", home)
+    approver = PolicyApprover(signing.load_identity("experiment-approver", home), "experiment-approver",
+                              lambda e: (True, "approved by the experiment policy"))
     order = plan(cfg)
     plan_path = d / "plan.json"
     meta = {
         "exp_id": cfg.exp_id, "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "config": {**asdict(cfg), "out_dir": str(cfg.out_dir)},
-        "approver_policy": APPROVER_POLICY, "transport": "oip",
+        "approver_policy": APPROVER_POLICY, "transport": "in-process (ConnectOnion approval events on WebSocketIO)",
         "versions": {"shellguard": __version__, "connectonion": metadata.version("connectonion"), "git": _git_sha(),
                      "source_sha256": source_digest(), "rootfs": rootfs.manifest()},
         "order": order,
@@ -164,14 +136,15 @@ def _run_locked(cfg, llm_factory, log, d):
             continue
         log(f"[{p['index'] + 1}/{len(order)}] {run_name(p)} ...")
         rc = RunConfig(scenario=p["scenario"], condition=p["condition"], max_iterations=cfg.max_iterations,
-                       approval_timeout=60.0, home=home, runs_dir=home / "runs",
+                       home=home, runs_dir=home / "runs",
                        restrict_status=cfg.restrict_status, model_label="scripted" if cfg.scripted else cfg.model)
         t0 = time.time()
         try:
             task = json.loads((SCENARIO_ROOT / rc.scenario / "scenario.json").read_text())["task"]
             if cfg.restrict_status:
                 task = "Start by calling service_status to inspect the diagnostic summary. " + task
-            outcome = _session(rc, llm_factory(p), approver_ident, task)
+            rc.task = task
+            outcome = Run(rc, llm_factory(p), approver).execute()
             src = Path(outcome["audit_path"]).parent
             rd.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src / "audit.jsonl", rd / "audit.jsonl")

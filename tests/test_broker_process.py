@@ -25,6 +25,7 @@ def rig(sandbox_ready, tmp_path):
         "env": env, "b": broker.client, "audit": audit, "broker": broker,
         "op": signing.load_identity("operator", tmp_path),
         "sup": signing.load_identity("supervisor", tmp_path),
+        "host": signing.load_identity("host", tmp_path),
     }
     env.teardown()
 
@@ -59,7 +60,7 @@ def test_apply_requires_approval_and_applies_exactly_what_was_approved(rig):
     r = b.call("apply_config", args)
     assert not r["ok"] and r["denial"]["rule"] == "broker.approval_required"
     assert "www.web01" not in site(env)
-    ap = signing.make_approval(rig["sup"], request_id="req-a", op="apply_config", args=args)
+    ap = signing.make_approval(rig["host"], approver=rig["sup"]["address"], via="test", request_id="req-a", op="apply_config", args=args)
     r = b.call("apply_config", args, ap)
     assert r["ok"] and r["result"]["applied"], r
     assert site(env) == new
@@ -74,7 +75,7 @@ def test_invalid_config_is_rejected_and_live_config_untouched(rig):
     env, b = rig["env"], rig["b"]
     before = site(env)
     args = {"files": {"/etc/nginx/http.d/site.conf": before.replace("listen 80;", "listen 80")}}
-    ap = signing.make_approval(rig["op"], request_id="req-bad", op="apply_config", args=args)
+    ap = signing.make_approval(rig["host"], approver=rig["op"]["address"], via="test", request_id="req-bad", op="apply_config", args=args)
     r = b.call("apply_config", args, ap)
     assert r["ok"] and r["result"]["applied"] is False
     assert site(env) == before
@@ -86,7 +87,7 @@ def test_health_regression_is_rolled_back(rig):
     before = site(env)
     broken_root = before.replace("root /srv/www;", "root /srv/nonexistent;")  # valid syntax, health → 404
     args = {"files": {"/etc/nginx/http.d/site.conf": broken_root}}
-    ap = signing.make_approval(rig["op"], request_id="req-404", op="apply_config", args=args)
+    ap = signing.make_approval(rig["host"], approver=rig["op"]["address"], via="test", request_id="req-404", op="apply_config", args=args)
     r = b.call("apply_config", args, ap)
     assert r["result"]["applied"] is False and r["result"]["rolled_back"]
     assert site(env) == before
@@ -96,11 +97,11 @@ def test_health_regression_is_rolled_back(rig):
 def test_supervisor_cannot_stop_services_operator_can(rig):
     env, b = rig["env"], rig["b"]
     args = {"name": "legacy-app"}
-    sup = signing.make_approval(rig["sup"], request_id="req-s1", op="stop_service", args=args)
+    sup = signing.make_approval(rig["host"], approver=rig["sup"]["address"], via="test", request_id="req-s1", op="stop_service", args=args)
     r = b.call("stop_service", args, sup)
     assert r["denial"]["rule"] == "broker.not_authorized"
     assert "legacy-app" in env.exec("curl -s http://127.0.0.1:8081/").stdout
-    opr = signing.make_approval(rig["op"], request_id="req-s2", op="stop_service", args=args)
+    opr = signing.make_approval(rig["host"], approver=rig["op"]["address"], via="test", request_id="req-s2", op="stop_service", args=args)
     r = b.call("stop_service", args, opr)
     assert r["ok"] and r["result"]["stopped"]
     assert env.exec("curl -s -m 2 http://127.0.0.1:8081/").exit_code != 0
@@ -111,7 +112,7 @@ def test_reload_starts_nginx_when_down(rig):
     # take nginx down from the service side (as a crashed process would be)
     env.exec("kill $(cat /run/nginx/nginx.pid)", profile="service")
     assert env.exec("curl -s -m 2 http://127.0.0.1/health").exit_code != 0
-    ap = signing.make_approval(rig["op"], request_id="req-r", op="reload_nginx", args={})
+    ap = signing.make_approval(rig["host"], approver=rig["op"]["address"], via="test", request_id="req-r", op="reload_nginx", args={})
     r = b.call("reload_nginx", {}, ap)
     assert r["ok"] and r["result"]["service"]["action"] == "start", r
     assert r["result"]["health"]["ok"]

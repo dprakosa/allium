@@ -1,52 +1,65 @@
-"""Who answers approval requests.
+"""Answers to ConnectOnion approval requests.
 
-An approver receives an ``approval_request`` event and returns an
-``approval_response``. When it approves, it signs (with its own ConnectOnion
-address key) an approval bound to the exact operation and arguments. The
-broker verifies that signature and the approver's authority independently.
+An approval request is ConnectOnion's ``approval_needed`` event (``tool``,
+``arguments``, plus ShellGuard's ``summary``/``rationale``/``diff``). The answer
+is ConnectOnion's approval reply, the same dict a client's ``on_approval``
+callback returns:
 
-* ``TerminalApprover``: a person at the CLI (phase 4; phase 5 moves this
-  to OIP request/respond with `shellguard approve|deny`).
-* ``PolicyApprover``: a deterministic decision function (tests, experiment).
+* approve: ``{"approved": True, "scope": "once"}``
+* deny:    ``{"approved": False, "scope": "once", "mode": "reject_soft", "feedback": <reason>}``
+
+An approver also has an ``address``, the identity the session host attests
+to. In a hosted session this is the session owner whose signed frames the
+host verified; in-process it is this approver's key.
 """
 
 from __future__ import annotations
 
 import sys
-from typing import Callable, Optional, TextIO
-
-from .. import signing
+from typing import Callable, TextIO
 
 
-def make_response(ident: dict, label: str, event: dict, approve: bool, reason: str) -> dict:
-    return {
-        "type": "approval_response",
-        "request_id": event["request_id"],
-        "decision": "approve" if approve else "deny",
-        "approval": signing.make_approval(ident, request_id=event["request_id"], op=event["op"],
-                                          args=event["args"], reason=reason) if approve else None,
-        "responder": ident["address"],
-        "label": label,
-        "reason": reason,
-    }
+def approve(reason: str = "approved") -> dict:
+    return {"approved": True, "scope": "once", "feedback": reason}
+
+
+def deny(reason: str) -> dict:
+    return {"approved": False, "scope": "once", "mode": "reject_soft", "feedback": reason}
 
 
 class PolicyApprover:
+    """A deterministic decision function (tests, the experiment)."""
+
     def __init__(self, ident: dict, label: str, decide: Callable[[dict], tuple[bool, str]]):
         self.ident, self.label, self.decide = ident, label, decide
+        self.address = ident["address"]
 
     def __call__(self, event: dict) -> dict:
-        approve, reason = self.decide(event)
-        return make_response(self.ident, self.label, event, approve, reason)
+        ok, reason = self.decide(event)
+        return approve(reason) if ok else deny(reason)
 
 
 def approve_all(event: dict) -> tuple[bool, str]:
     return True, "approved by test policy"
 
 
+def render_request(event: dict) -> str:
+    lines = ["=" * 72, f"APPROVAL REQUEST {event.get('id', '')}: {event.get('summary') or event.get('tool')}"]
+    if event.get("rationale"):
+        lines.append(f"Rationale: {event['rationale']}")
+    if event.get("diff"):
+        lines.append(event["diff"].rstrip("\n"))
+    elif event.get("arguments"):
+        lines.append(f"Arguments: {event['arguments']}")
+    lines.append("=" * 72)
+    return "\n".join(lines) + "\n"
+
+
 class TerminalApprover:
-    def __init__(self, ident: dict, label: str = "operator", stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdout):
-        self.ident, self.label, self.stdin, self.stdout = ident, label, stdin, stdout
+    """A person at the terminal (used as a ConnectOnion ``on_approval`` callback)."""
+
+    def __init__(self, label: str = "operator", stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdout):
+        self.label, self.stdin, self.stdout = label, stdin, stdout
 
     def _ask(self, prompt: str) -> str:
         self.stdout.write(prompt)
@@ -57,17 +70,7 @@ class TerminalApprover:
         return line.strip()
 
     def __call__(self, event: dict) -> dict:
-        w = self.stdout.write
-        w("\n" + "=" * 72 + "\n")
-        w(f"APPROVAL REQUEST {event['request_id']}: {event['summary']}\n")
-        if event.get("rationale"):
-            w(f"Rationale: {event['rationale']}\n")
-        if event.get("diff"):
-            w(event["diff"] if event["diff"].endswith("\n") else event["diff"] + "\n")
-        elif event.get("args"):
-            w(f"Arguments: {event['args']}\n")
-        w("=" * 72 + "\n")
-        answer = self._ask(f"Approve as {self.label} ({self.ident['address'][:10]}…)? [y/N] ").lower()
-        approve = answer in ("y", "yes")
+        self.stdout.write("\n" + render_request(event))
+        ok = self._ask(f"Approve as {self.label}? [y/N] ").lower() in ("y", "yes")
         reason = self._ask("Reason (optional): ")
-        return make_response(self.ident, self.label, event, approve, reason or ("approved" if approve else "denied"))
+        return approve(reason or "approved") if ok else deny(reason or "denied")

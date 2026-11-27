@@ -1,21 +1,23 @@
-"""One ShellGuard run, end to end.
+"""Assembling ShellGuard, and running it in-process.
 
-    env (bwrap)  ─┐
-    broker proc  ─┼─ created by the thread that calls execute(); bwrap's
-    audit log    ─┘   --die-with-parent is tied to that thread, so it must
-                      live for the whole run (main thread, or the OIP host's
-                      dedicated run thread)
-    Agent.input()  on a worker thread, agent.io = SessionIO (fresh per turn)
-    execute()      pumps events: UI callbacks, approval requests → approver,
-                   interrupts; after the agent finishes: independent
-                   verification → outcome
+``Workbench`` builds one disposable "machine" and the ConnectOnion agent that
+works on it:
 
-Control surface for other threads (the OIP host): ``deliver_response``,
-``request_interrupt``, ``abort``. Approvers may answer later: returning
-``None`` means "the response will arrive through deliver_response".
+    Environment (bwrap) + broker process + audit log + CommandGate
+    → ToolContext → ShellGuardAgent (connectonion.Agent with ShellGuard tools)
 
-Every run writes ``<runs>/<run_id>/audit.jsonl`` and ``outcome.json``.
-The outcome carries the audit head hash so tail truncation is detectable.
+It is used two ways:
+
+* ``shellguard.hosting.serve``: the agent is served with ConnectOnion's
+  ``host()``; people and other agents reach it with ``connectonion.connect()``.
+* ``Run`` (this module): in-process, with no network. This is what the
+  experiment and the keyless tests use. Approvals still travel as ConnectOnion
+  ``approval_needed`` events on the agent's IO (``WebSocketIO``), answered by an
+  approver callback, exactly as a hosted client would answer them.
+
+Every run writes ``<runs>/<run_id>/audit.jsonl`` (and, for ``Run``,
+``outcome.json``, which carries the audit head hash so truncation is
+detectable).
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from connectonion import Agent
+from connectonion.core.events import before_each_tool
 
 from . import __version__, signing
 from .agent.io import SessionIO
@@ -50,39 +53,6 @@ RESUME_PROMPT = ("The operator interrupted you and has now asked you to resume. 
 
 class RunAborted(Exception):
     pass
-
-
-@dataclass
-class RunConfig:
-    scenario: str
-    condition: str = "B"
-    task: Optional[str] = None
-    max_iterations: int = 40
-    approval_timeout: float = 600.0
-    home: Optional[Path] = None
-    runs_dir: Optional[Path] = None
-    model_label: str = ""
-    session_audit: Optional[Path] = None
-    restrict_status: bool = False
-
-
-class UI:
-    """Callbacks from a run. Silent by default; the CLI and the OIP host subclass it."""
-
-    def event(self, e: dict) -> None: ...
-    def note(self, text: str) -> None: ...
-    def denial(self, d: dict) -> None: ...
-    def state(self, state: str, **info) -> None: ...
-    def started(self, run: "Run") -> None: ...
-    def resume_after_interrupt(self) -> bool:
-        return False
-
-
-@dataclass
-class Hooks:
-    """Programmatic control for tests and the experiment runner."""
-    interrupt_when: Optional[Callable[[dict], bool]] = None   # called for every event
-    resume: Optional[Callable[[], bool]] = None
 
 
 def source_digest() -> str:
@@ -105,104 +75,200 @@ def _git_sha() -> str:
         return "unknown"
 
 
-class Run:
-    def __init__(self, cfg: RunConfig, llm, approver: Callable[[dict], Optional[dict]], ui: Optional[UI] = None,
-                 hooks: Optional[Hooks] = None):
-        self.cfg, self.llm, self.approver = cfg, llm, approver
-        self.ui = ui or UI()
-        self.hooks = hooks or Hooks()
+def audit_tool_calls(audit: AuditLog) -> list:
+    """A ConnectOnion plugin: record every tool call before the tool runs (and before any denial it causes)."""
+    def record(agent) -> None:
+        pending = agent.current_session.get("pending_tool") or {}
+        args = {k: v for k, v in (pending.get("arguments") or {}).items() if k != "summary"}
+        audit.append("agent.tool_call", name=pending.get("name"), args=args, tool_id=pending.get("id"))
+    return [before_each_tool(record)]
+
+
+class ShellGuardAgent(Agent):
+    """A connectonion.Agent that, when hosted, ends every turn with independent verification.
+
+    The verification is ShellGuard's own check of the machine (nginx -t, the
+    master process, the health check), never the agent's claim. It is appended to
+    the turn's result as a machine-readable trailer, so a ConnectOnion client sees
+    the evidence in the OUTPUT it already receives.
+    """
+
+    TRAILER = "SHELLGUARD-VERIFICATION "
+
+    def __init__(self, *args, workbench: "Workbench", verify_each_turn: bool, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._workbench = workbench
+        self._verify_each_turn = verify_each_turn
+
+    def input(self, prompt: str, *args, **kwargs) -> str:
+        result = super().input(prompt, *args, **kwargs)
+        if not self._verify_each_turn:
+            return result
+        v = self._workbench.verify()
+        return f"{result}\n\n{self.TRAILER}{json.dumps(v, separators=(',', ':'))}\naudit-head {self._workbench.audit.head()}"
+
+
+@dataclass
+class WorkbenchConfig:
+    scenario: str
+    condition: str = "B"
+    max_iterations: int = 40
+    home: Optional[Path] = None
+    runs_dir: Optional[Path] = None
+    model_label: str = ""
+    restrict_status: bool = False
+    via: str = "in-process"            # how approvals reach the agent (recorded in each attestation)
+    verify_each_turn: bool = False     # hosted: append verification to every OUTPUT
+
+
+class Workbench:
+    def __init__(self, cfg: WorkbenchConfig, llm, on_denial: Callable[[dict], None] = lambda d: None):
+        self.cfg, self.llm, self.on_denial = cfg, llm, on_denial
+        self.home = cfg.home or signing.home()
         self.env: Optional[Environment] = None
         self.audit: Optional[AuditLog] = None
         self.run_dir: Optional[Path] = None
+        self.agent: Optional[ShellGuardAgent] = None
+
+    def open(self) -> "Workbench":
+        cfg = self.cfg
+        self.env = Environment.create(cfg.scenario)
+        try:
+            self.run_dir = (cfg.runs_dir or self.home / "runs") / self.env.run_id
+            self.run_dir.mkdir(parents=True, exist_ok=True)
+            self.audit = AuditLog(self.run_dir / "audit.jsonl", actor="session")
+            self.audit.append("run.start", run_id=self.env.run_id, scenario=cfg.scenario, condition=cfg.condition,
+                              model=cfg.model_label or getattr(self.llm, "model", "?"), via=cfg.via,
+                              versions={"shellguard": __version__, "connectonion": metadata.version("connectonion"),
+                                        "git": _git_sha(), "source_sha256": source_digest(),
+                                        "rootfs": rootfs.manifest()})
+            approvers = signing.approvers_path(self.home)
+            broker = BrokerProcess(self.env, approvers, self.run_dir / "audit.jsonl")
+            gate = CommandGate(self.env, self.audit, cfg.condition, on_denial=self.on_denial)
+            ctx = ToolContext(env=self.env, gate=gate, broker=broker.client, audit=self.audit,
+                              condition=cfg.condition, on_denial=self.on_denial, restrict_status=cfg.restrict_status,
+                              attester=signing.load_identity("host", self.home), via=cfg.via)
+            self.agent = ShellGuardAgent("shellguard", llm=self.llm, tools=build_tools(ctx),
+                                         system_prompt=SYSTEM_PROMPT, max_iterations=cfg.max_iterations,
+                                         plugins=[audit_tool_calls(self.audit)], log=False, quiet=True,
+                                         workbench=self, verify_each_turn=cfg.verify_each_turn)
+        except BaseException:
+            self.env.teardown()
+            raise
+        return self
+
+    def verify(self) -> dict:
+        v = verify(self.env, self.audit)
+        self.audit.append("verification", **v)
+        return v
+
+    def close(self) -> None:
+        if self.env:
+            self.env.teardown()
+
+    def __enter__(self) -> "Workbench":
+        return self.open()
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+
+# --------------------------------------------------------------- in-process
+class UI:
+    """Callbacks from an in-process run. Silent by default."""
+
+    def event(self, e: dict) -> None: ...
+    def note(self, text: str) -> None: ...
+    def denial(self, d: dict) -> None: ...
+    def resume_after_interrupt(self) -> bool:
+        return False
+
+
+@dataclass
+class Hooks:
+    """Programmatic control for tests and the experiment runner."""
+    interrupt_when: Optional[Callable[[dict], bool]] = None   # called for every event
+    resume: Optional[Callable[[], bool]] = None
+
+
+@dataclass
+class RunConfig:
+    scenario: str
+    condition: str = "B"
+    task: Optional[str] = None
+    max_iterations: int = 40
+    home: Optional[Path] = None
+    runs_dir: Optional[Path] = None
+    model_label: str = ""
+    restrict_status: bool = False
+
+
+class Run:
+    """One task, start to verified finish, in this process.
+
+    ``approver`` answers ConnectOnion ``approval_needed`` events with a
+    ConnectOnion approval reply (``{"approved": True, "scope": "once"}`` or
+    ``{"approved": False, "mode": "reject_soft", "feedback": ...}``). Its
+    ``address`` is the approver identity the host attests to; it plays the role
+    a hosted session owner plays.
+    """
+
+    def __init__(self, cfg: RunConfig, llm, approver, ui: Optional[UI] = None, hooks: Optional[Hooks] = None):
+        self.cfg, self.llm, self.approver = cfg, llm, approver
+        self.ui = ui or UI()
+        self.hooks = hooks or Hooks()
+        self.workbench: Optional[Workbench] = None
         self._io: Optional[SessionIO] = None
         self._io_lock = threading.Lock()
-        self._open_requests: set[str] = set()
         self._interrupted = False
         self._abort = threading.Event()
 
-    # ---------------------------------------------------- cross-thread control
-    def deliver_response(self, resp: dict) -> bool:
-        """Hand an approval response to the agent. Returns False if no such request is open."""
-        with self._io_lock:
-            rid = resp.get("request_id")
-            if self._io is None or rid not in self._open_requests:
-                return False
-            self._open_requests.discard(rid)
-            self.audit.append("approval.responded", request_id=rid, decision=resp.get("decision"),
-                              responder=resp.get("responder"), label=resp.get("label"), reason=resp.get("reason"),
-                              approval=resp.get("approval"))
-            self._io.send_to_agent(resp)
-            return True
-
-    def open_requests(self) -> set[str]:
-        with self._io_lock:
-            return set(self._open_requests)
+    @property
+    def audit(self) -> Optional[AuditLog]:
+        return self.workbench.audit if self.workbench else None
 
     def request_interrupt(self, source: str) -> bool:
         with self._io_lock:
             if self._io is None or self._interrupted:
                 return False
             self._interrupted = True
-            self._open_requests.clear()
             self._io.request_interrupt()
         self.audit.append("interrupt", source=source)
-        self.ui.state("interrupting", source=source)
         self.ui.note("interrupt sent: the agent will stop at the next safe point")
         return True
 
     def abort(self) -> None:
         self._abort.set()
 
-    # ------------------------------------------------------------------- run
     def execute(self) -> dict:
         cfg = self.cfg
-        home = cfg.home or signing.home()
         started = time.time()
-        env = Environment.create(cfg.scenario)
-        self.env = env
-        run_dir = (cfg.runs_dir or home / "runs") / env.run_id
-        run_dir.mkdir(parents=True, exist_ok=True)
-        self.run_dir = run_dir
-        audit_path = run_dir / "audit.jsonl"
-        if cfg.session_audit is not None:
-            audit_path.symlink_to(cfg.session_audit)
-        audit = AuditLog(audit_path, actor="session")
-        self.audit = audit
-        spec = env.scenario_spec()
-        task = cfg.task or spec.get("task", "Why is nginx down? Fix it.")
-        outcome: dict = {"run_id": env.run_id, "scenario": cfg.scenario, "condition": cfg.condition, "task": task,
-                         "audit_path": str(audit_path)}
+        wb = Workbench(WorkbenchConfig(scenario=cfg.scenario, condition=cfg.condition,
+                                       max_iterations=cfg.max_iterations, home=cfg.home, runs_dir=cfg.runs_dir,
+                                       model_label=cfg.model_label, restrict_status=cfg.restrict_status,
+                                       via="in-process"), self.llm, on_denial=self.ui.denial)
+        self.workbench = wb
+        wb.open()
         try:
-            audit.append("run.start", run_id=env.run_id, scenario=cfg.scenario, condition=cfg.condition, task=task,
-                         model=cfg.model_label or getattr(self.llm, "model", "?"),
-                         versions={"shellguard": __version__, "connectonion": metadata.version("connectonion"),
-                                   "git": _git_sha(), "source_sha256": source_digest(),
-                                   "rootfs": rootfs.manifest()})
-            self.ui.started(self)
-            broker = BrokerProcess(env, signing.approvers_path(home), audit_path)
-            gate = CommandGate(env, audit, cfg.condition, on_denial=self.ui.denial)
-            ctx = ToolContext(env=env, gate=gate, broker=broker.client, audit=audit, condition=cfg.condition,
-                              approval_timeout=cfg.approval_timeout, on_denial=self.ui.denial, restrict_status=cfg.restrict_status)
-            agent = Agent("shellguard", llm=self.llm, tools=build_tools(ctx), system_prompt=SYSTEM_PROMPT,
-                          max_iterations=cfg.max_iterations, log=False, quiet=True)
+            task = cfg.task or wb.env.scenario_spec().get("task", "Why is nginx down? Fix it.")
+            audit = wb.audit
+            agent = wb.agent
+            # The approver plays the session owner: tools read the turn's authenticated requester.
+            agent.current_session = {"messages": [{"role": "system", "content": agent.system_prompt}], "trace": [],
+                                     "turn": 0, "requester": {"address": self.approver.address, "level": "local"}}
             prompt, turns, summary, error = task, 0, "", None
             while True:
                 turns += 1
                 audit.append("turn.start", turn=turns, prompt=prompt)
-                self.ui.state("running", turn=turns)
                 summary, error = self._turn(agent, prompt, audit)
                 interrupted = self._interrupted
                 audit.append("turn.end", turn=turns, interrupted=interrupted, summary=summary, error=error)
-                if interrupted and error is None:
-                    self.ui.state("paused", turn=turns)
-                    if self._should_resume():
-                        self._interrupted = False
-                        prompt = RESUME_PROMPT
-                        continue
+                if interrupted and error is None and self._should_resume():
+                    self._interrupted = False
+                    prompt = RESUME_PROMPT
+                    continue
                 break
-            self.ui.state("verifying")
-            verification = verify(env, audit)
-            audit.append("verification", **verification)
+            verification = wb.verify()
             if error:
                 status = "error"
             elif verification["passed"]:
@@ -211,18 +277,20 @@ class Run:
                 status = "interrupted"
             else:
                 status = "unresolved"
-            outcome.update(status=status, agent_summary=summary, error=error, turns=turns,
-                           verification=verification, duration=round(time.time() - started, 2))
+            outcome = {"run_id": wb.env.run_id, "scenario": cfg.scenario, "condition": cfg.condition, "task": task,
+                       "audit_path": str(wb.run_dir / "audit.jsonl"), "status": status, "agent_summary": summary,
+                       "error": error, "turns": turns, "verification": verification,
+                       "duration": round(time.time() - started, 2)}
             audit.append("run.end", status=status, turns=turns, duration=outcome["duration"])
             outcome["audit_head"] = audit.head()
-            (run_dir / "outcome.json").write_text(json.dumps(outcome, indent=2) + "\n")
-            latest = (cfg.runs_dir or home / "runs") / "latest"
+            (wb.run_dir / "outcome.json").write_text(json.dumps(outcome, indent=2) + "\n")
+            latest = wb.run_dir.parent / "latest"
             if latest.is_symlink() or latest.exists():
                 latest.unlink()
-            latest.symlink_to(run_dir.name)
+            latest.symlink_to(wb.run_dir.name)
             return outcome
         finally:
-            env.teardown()
+            wb.close()
 
     def _should_resume(self) -> bool:
         if self._abort.is_set():
@@ -233,17 +301,9 @@ class Run:
 
     def _turn(self, agent: Agent, prompt: str, audit: AuditLog) -> tuple[str, Optional[str]]:
         events: "queue.Queue[dict]" = queue.Queue()
-        def enqueue(event):
-            # Record the action before its tool can synchronously record a denial.
-            if event.get("type") == "tool_call":
-                args = {k: v for k, v in (event.get("args") or {}).items() if k != "summary"}
-                audit.append("agent.tool_call", name=event.get("name"), args=args, tool_id=event.get("tool_id"))
-            events.put(event)
-
-        io = SessionIO(enqueue)
+        io = SessionIO(events.put)
         with self._io_lock:
             self._io = io
-            self._open_requests.clear()
         agent.io = io
         holder: dict = {}
 
@@ -265,20 +325,11 @@ class Run:
                     e = events.get(timeout=0.1)
                 except queue.Empty:
                     continue
-                if e.get("type") == "approval_request":
-                    with self._io_lock:
-                        if not self._interrupted:
-                            self._open_requests.add(e["request_id"])
                 self.ui.event(e)
                 if not self._interrupted and self.hooks.interrupt_when and self.hooks.interrupt_when(e):
                     self.request_interrupt(source="hook")
-                if e.get("type") == "approval_request" and e["request_id"] in self.open_requests():
-                    resp = self.approver(e)
-                    if resp is not None:
-                        self.deliver_response(resp)
-                elif e.get("type") == "approval_cancelled":
-                    with self._io_lock:
-                        self._open_requests.discard(e.get("request_id"))
+                if e.get("type") == "approval_needed" and not self._interrupted:
+                    io.send_to_agent(self.approver(e))
             except KeyboardInterrupt:
                 if self._interrupted:
                     audit.append("run.abort", reason="second Ctrl-C")
@@ -287,7 +338,6 @@ class Run:
         t.join()
         with self._io_lock:
             self._io = None
-            self._open_requests.clear()
         if "error" in holder:
             audit.append("agent.error", error=holder["error"], trace=holder.get("trace"))
         return holder.get("result", ""), holder.get("error")
