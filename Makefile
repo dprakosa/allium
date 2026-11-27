@@ -25,7 +25,7 @@ experiment:
 	$(SG) experiment run --reps 5 --seed 1
 
 report:
-	$(SG) experiment report --update-readme README.md
+	$(SG) experiment report
 
 clean:
 	$(SG) cleanup
