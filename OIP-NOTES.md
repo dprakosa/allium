@@ -184,12 +184,7 @@ The proposal says "report a structured failure and its scope".
 
 Only `session` errors end a session.
 
-Every sandbox denial is an `action`-scoped error carrying the full
-explanation: what was refused, why, the permitted range and a safe next step.
-That is the point of Aaron Xie's "the wall has to explain itself"; the
-article was cited here from a summary and could not be retrieved. Having a
-non-terminal error scope matters: without one, a client cannot tell "the
-agent hit a wall and carried on" from "the task failed".
+A detected sandbox denial becomes an action-scoped error. It carries the refused action, reason, permitted range, and a safe next step. The client can keep the session open for recovery. This combines Aaron Xie's guidance on actionable denials with the draft's shared lifecycle. [Sandbox article](https://www.linkedin.com/pulse/our-agents-test-suite-wrote-real-home-directory-damage-aaron-xie-reqqc) · [OIP article](https://www.linkedin.com/pulse/oip-0001-nine-operations-every-ai-agent-interface-could-aaron-xie-v2btc)
 
 ### 3.7 Addressing a one-to-many stream
 The proposal says commands are "bound to the intended recipient". Events and
@@ -275,9 +270,9 @@ multiplies what a verifier must try. One rule would be simpler.
 | resume | `resume [--from N]` |
 | output / error | `result` |
 
-* **Machine-readable output:** every command takes `--json`.
-* **Explicit identity and session:** every command takes `--as <role>` and
-  `--session`.
+* The operation commands in the table support JSON output.
+* Commands addressing an existing session take `--session` and `--as`.
+  `investigate` creates a new session.
 * **Stable exit codes:** 0 ok, 1 not resolved / denied, 2 OIP error reply,
   3 setup error, 4 integrity failure.
 

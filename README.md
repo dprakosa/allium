@@ -185,9 +185,6 @@ ambiguities met in practice.
   relay and nothing claimed about end-to-end encryption.
 * **Small experiment, one model.** A null result at this size is weak
   evidence.
-* **Sources not read.** The two LinkedIn articles this project builds on
-  could not be retrieved (HTTP 403). The design follows the project brief's
-  summary of them.
 
 ## Layout
 

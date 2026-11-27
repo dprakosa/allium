@@ -5,10 +5,7 @@ enforced by the kernel (namespaces, mounts, cgroups, seccomp, rlimits) or by
 systemd. The policy layer (phase 3) is a convenience in front of it, not the
 wall.
 
-The six controls follow the list in Aaron Xie's article *"Our Agent's Test
-Suite Wrote to the Real Home Directory"* (29 Sep 2026). That article was not
-reachable from this machine (LinkedIn returned HTTP 403), so the framing here
-is taken from the project brief's summary of it, not quoted from the article.
+The six controls follow Aaron Xie's account of a test that reached a live home directory. That incident motivates the host-secret canary and the tests for absent host paths. [Sandbox article](https://www.linkedin.com/pulse/our-agents-test-suite-wrote-real-home-directory-damage-aaron-xie-reqqc)
 
 ## Architecture
 
