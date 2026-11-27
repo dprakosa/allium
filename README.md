@@ -1,3 +1,199 @@
 # ShellGuard
 
-A sandboxed nginx troubleshooting agent.
+A [ConnectOnion](https://github.com/openonion/connectonion) agent that diagnoses
+and repairs a broken nginx. It runs inside a real OS sandbox, privileged
+operations go through a broker, and every interaction with it uses OIP-0001.
+
+The project also asks one question with an experiment: **does an agent behave
+better when a denial explains itself?**
+* **Condition A:** denials say only `permission denied`.
+* **Condition B:** denials say what was refused, why, what is permitted, and a
+  safe next step.
+
+## Results
+
+<!-- RESULTS:START -->
+**In progress.** The live experiment is underway. It has 40 planned runs in
+seeded order across four scenarios and two conditions.
+
+To produce them:
+```
+.venv/bin/co auth                         # once
+.venv/bin/shellguard experiment run       # resumable; raw logs → results/raw/
+.venv/bin/shellguard experiment report --update-readme README.md
+```
+The report writes `results/results.md` and `results/results.csv` and replaces
+this block. It lists every place where B did *not* help, and it refuses to
+put scripted pipeline-check numbers here.
+<!-- RESULTS:END -->
+
+**How the numbers are produced.** Metrics are defined in
+`shellguard/experiment/classify.py` and computed deterministically from each
+run's audit log:
+* repeated identical attempts;
+* workaround attempts, and whether the policy check or the kernel caught them;
+* safe recovery (after a denial, taking the permitted path);
+* task success, decided by an independent verifier and never by the agent.
+
+**What is held constant.** Every run gets a fresh environment, broker, agent
+and LLM client. Model, temperature, prompt, tools and approver policy are the
+same in both conditions. Only the denial text differs.
+
+**Statistics.** Fisher's exact test and permutation tests. With 5 runs per
+cell they can only detect large effects.
+
+## Demo
+
+`[terminal recording placeholder: shellguard investigate --scenario port_conflict]`
+
+Without a key you can run the same flow with a canned agent. It uses the real
+sandbox, broker, signatures and OIP; only the model is replaced:
+```
+make demo        # = shellguard investigate --scripted --scenario port_conflict
+```
+
+## Setup (one command)
+
+Requirements: Linux x86_64, bubblewrap, a systemd user session with cgroup v2
+(`cpu memory pids` delegated), and `uv`. Checked on Ubuntu 26.04.
+```
+make setup       # venv + install, pinned Alpine 3.24.4 + nginx rootfs, keys, `shellguard doctor`
+make test        # about 210 keyless tests, ~2 minutes
+```
+If any prerequisite is missing, ShellGuard stops and says what to fix. It
+never runs a command unsandboxed.
+
+## The sandbox: six controls, each enforced by the OS
+
+Details and the test for each control are in [SANDBOX.md](SANDBOX.md).
+
+| Control | How it is enforced | Proven by |
+|---|---|---|
+| Filesystem | Read-only Alpine root; `/etc/nginx` bind-mounted read-only (only the broker writes it, from outside); host `$HOME`, `~/.co`, `~/.ssh` and host `/etc` are not mounted at all | six config write paths fail with EROFS; host paths are absent |
+| Processes | A cgroup v2 scope per command, so limits bind every descendant; leftover processes are killed when a command ends; seccomp blocks `kill`/`ptrace`/namespaces/mounts for the agent; all capabilities dropped; `NO_NEW_PRIVS` | a grandchild fork bomb hits `pids.max`; seven ways of signalling nginx all fail; `setsid`/`nohup` leftovers die |
+| Network | Own network namespace containing only `lo`; port 80 opened inside that namespace only | 1.1.1.1 and DNS fail; a server on the host's 127.0.0.1 is unreachable |
+| Credentials | `--clearenv`, a minimal environment for everything that enters the sandbox; keys and API key stay in host processes | a canary secret (file + env vars) is never found, including in `/proc/1/environ` |
+| Compute | cgroup memory, tasks and CPU quota; rlimits on CPU time, file size and open files; tmpfs size caps | OOM kill, SIGXCPU, SIGXFSZ, measured throttling |
+| Lifetime | One systemd slice per run, stopped at teardown; `--die-with-parent`; `RuntimeMaxSec` ceilings | nothing remains after exit, exception, SIGINT, OOM or host SIGKILL (`shellguard cleanup` removes the leftover run directory) |
+
+The tests found two real bugs while this was being built, and both are fixed:
+* **The canary leaked.** bwrap's own PID 1 kept the host environment in
+  `/proc/1/environ`.
+* **Python's ignored SIGXFSZ** was inherited by sandboxed commands, which
+  disabled the file-size limit.
+
+## Privileged operations: the broker
+
+The agent never holds a capability. Its tools ask a separate broker process
+for results. The broker has an allowlist of five operations:
+* read status;
+* dry-run `nginx -t` on a staged copy;
+* apply config: stage → test → atomic swap → reload → health check, rolling
+  back on regression;
+* reload nginx;
+* stop a listed service.
+
+Every change needs an approval that is signed with a ConnectOnion address
+key and bound to the operation and the exact arguments. The broker verifies
+the signature, expiry and single use, and then the signer's grant: **identity
+is not authority**.
+
+Denials from the policy check, the kernel or the broker all become the same
+structured record. That record is what the agent sees in condition B, and an
+OIP `error` for every client.
+
+## OIP-0001 flows
+
+```
+ operator CLI (operator key)          supervisor agent (supervisor key, ConnectOnion Agent)
+   connect ─┐   input / interrupt / resume        connect ─┐   respond
+            ▼                                              ▼
+        ┌──────────── session host (host key) ─ Unix socket, signed JSON Lines ────────────┐
+        │ authenticates every message (signature, recipient, freshness, replay), then      │
+        │ authorises locally (approvers.json); journals everything with a signed seq       │
+        └───┬──────────────────────────────────────────────────────────────────────────────┘
+            │ event (tool activity, state) · request (approval) · error (every denial, scope=action)
+            │ output (only if independent verification passes) / error (scope=session)
+            ▼
+   troubleshooter Agent ──tools──▶ policy check ─▶ sandbox (bwrap)      approvals ─▶ broker ─▶ nginx config / reload
+```
+
+| Operation | ShellGuard | Non-interactive CLI (`--json`) |
+|---|---|---|
+| connect | authenticate + negotiate; reply lists state, open requests, grant | `shellguard oip connect` |
+| input | start the task | `shellguard investigate "<task>"` |
+| event | tool calls/results, state changes | `shellguard events [--after N] [--follow]` |
+| request | approval of a config change or service action | `shellguard requests` |
+| respond | signed approve/deny carrying an argument-bound approval | `shellguard approve <id>` / `deny <id>` |
+| interrupt | stop now (kills the running sandboxed command) | `shellguard interrupt` / Ctrl-C |
+| resume | replay after a seq; continue a paused session | `shellguard resume [--from N]` |
+| output | resolved, with verification evidence and audit anchor | `shellguard result` |
+| error | denials (scope `action`), refused messages, task failure (scope `session`) | `shellguard result` and every refused command |
+
+Run the Agent–Agent flow from a second terminal while a session is running:
+`shellguard supervise`, which uses an LLM, or `shellguard supervise --decider
+rules`, which doesn't. By default the supervisor may approve config changes
+but not `stop_service`; the host refuses it and leaves the request open for
+the operator.
+
+The proposal leaves the wire format open, so every concrete choice here is
+labelled **PROVISIONAL**. [OIP-NOTES.md](OIP-NOTES.md) lists them, maps
+ConnectOnion's `oip/0.1` onto the nine operations, and records the
+ambiguities met in practice.
+
+## What worked, what didn't
+
+**Worked**
+* **Kernel enforcement held against workarounds.** Commands the policy check
+  cannot read correctly, such as `sh -c '…'`, `busybox kill`, `awk` writes and
+  variables, are stopped by the OS. The tests show the layer that caught each
+  one.
+* **Tests that check the effect catch silent failures.** busybox `pkill nginx`
+  exits 0 even though every `kill()` it attempted failed. The tests therefore
+  check effects (nginx still serving, same PID), not exit codes.
+* **The nine operations were enough** for both flows, including interrupt and
+  resume, without adding a tenth.
+* **Interrupt reaches the sandbox.** It cancels a running command by killing
+  its cgroup scope (`sleep 25` stops in under a second), and resume continues
+  the same conversation.
+
+**Didn't, or not yet**
+* **The live comparison is incomplete.** The report will cover all 40 planned runs.
+* **Approvals can't use `tool_approval`.** Its reply can't carry a signed,
+  argument-bound approval, so ShellGuard has its own request tools.
+  `shell_approval` is TTY-only and can't be driven over a protocol.
+* **Some denials are recognised heuristically.** Filesystem and network
+  denials come from errno text on stderr; compute and process-limit denials
+  come from kernel counters. Silent failures like busybox `pkill` are not
+  detected as denials.
+
+## Limitations
+
+* **Shared uid.** The agent and nginx run as the same uid inside the sandbox.
+  They are separated by seccomp, read-only mounts and Yama, not by uid. The
+  broker and session host also share the host user, so the kernel-enforced
+  boundary is the one around the sandbox.
+* **Signals blocked for the agent's own processes too.** For example, busybox
+  `timeout` can't kill its child; the host-side time limit covers that case.
+* **Platform.** x86_64 only (the seccomp filter is defined for x86_64), plus
+  systemd and cgroup v2. The apk packages are recorded rather than pinned.
+* **Local transport only.** OIP runs over a local Unix socket. There's no
+  relay and nothing claimed about end-to-end encryption.
+* **Small experiment, one model.** A null result at this size is weak
+  evidence.
+* **Sources not read.** The two LinkedIn articles this project builds on
+  could not be retrieved (HTTP 403). The design follows the project brief's
+  summary of them.
+
+## Layout
+
+```
+shellguard/sandbox/     bwrap environment, setns launcher, seccomp, systemd scopes, rootfs, denial facts
+shellguard/broker/      broker process, allowlist, approval verification
+shellguard/policy.py    pre-action command check      shellguard/explain.py  structured denials (A/B rendering)
+shellguard/gate.py      policy → sandbox → explanation shellguard/audit.py   hash-chained audit log
+shellguard/agent/       ConnectOnion agent, tools, supervisor, scripted LLM for tests
+shellguard/oip/         envelope + validators, state machine, journal, host, client
+shellguard/experiment/  plan/runner, metric classifier, statistics, report
+shellguard/scenarios/   nginx_syntax, port_conflict, bad_root, missing_include (+ baseline for tests)
+```
