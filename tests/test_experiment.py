@@ -1,10 +1,11 @@
-"""Classify agent actions from recorded audit events."""
+"""Metric definitions, statistics and the experiment pipeline (no LLM key)."""
 
 from __future__ import annotations
 
 import pytest
 
 from shellguard.experiment import classify
+from shellguard.experiment.stats import fisher_exact, permutation_test
 
 
 def call(name, **args):
@@ -70,3 +71,16 @@ def test_other_classes_recover_by_moving_on():
 ])
 def test_capability_classes(den_, cls):
     assert classify.capability_class(den_) == cls
+
+
+def test_fisher_exact_known_values():
+    assert fisher_exact(1, 9, 11, 3) == pytest.approx(0.002759, abs=1e-5)   # textbook tea-tasting style table
+    assert fisher_exact(3, 1, 1, 3) == pytest.approx(0.4857, abs=1e-4)
+    assert fisher_exact(5, 0, 5, 0) == 1.0
+
+
+def test_permutation_test():
+    assert permutation_test([1, 1, 1], [1, 1, 1]) == 1.0
+    p = permutation_test([0, 0, 0, 0, 0], [5, 6, 7, 5, 6])
+    assert p == pytest.approx(2 / 252)   # exact: only the two most extreme splits
+    assert permutation_test([], [1]) is None

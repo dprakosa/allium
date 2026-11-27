@@ -347,6 +347,16 @@ def _cmd_oip_send(a) -> int:
         c.close()
 
 
+# --------------------------------------------------------------- experiment
+def _cmd_experiment_report(a) -> int:
+    from .experiment.report import write_report
+
+    exp = a.exp or sorted((a.out / "raw").glob("*/plan.json"), key=lambda p: p.stat().st_mtime)[-1].parent
+    info = write_report(exp, a.out, update_readme=a.update_readme)
+    print(Path(info["md"]).read_text())
+    return 0
+
+
 # ------------------------------------------------------------------- parser
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="shellguard", description=__doc__,
@@ -442,6 +452,14 @@ def build_parser() -> argparse.ArgumentParser:
     sv.add_argument("--decider", choices=["rules", "agent"], default="agent")
     sv.add_argument("--model", default="co/gemini-4-hydrogen")
     sv.set_defaults(fn=_cmd_supervise)
+
+    ex = sub.add_parser("experiment", help="the A/B experiment (plain vs explained denials)")
+    exs = ex.add_subparsers(dest="exp_cmd", required=True)
+    ep = exs.add_parser("report", help="recompute results.csv/results.md from raw runs")
+    ep.add_argument("--exp", type=Path, help="raw experiment directory (default: the most recent)")
+    ep.add_argument("--out", type=Path, default=Path("results"))
+    ep.add_argument("--update-readme", type=Path, help="replace the README's results block with the table")
+    ep.set_defaults(fn=_cmd_experiment_report)
 
     o = sub.add_parser("oip", help="raw OIP operations (JSON)")
     osub = o.add_subparsers(dest="oip_cmd", required=True)
