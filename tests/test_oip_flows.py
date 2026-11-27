@@ -1,8 +1,14 @@
-"""Exercise signed operator sessions against the live host."""
+"""Live OIP sessions (host + real sandbox + broker), driven by OIP clients.
+
+Human–Agent: an operator client sends input, answers requests, interrupts and
+resumes. Agent–Agent: a supervisor client (rules, and a real ConnectOnion
+Agent on a scripted model) answers requests with its own key.
+"""
 
 from __future__ import annotations
 
 import json
+import threading
 import time
 from pathlib import Path
 
@@ -10,6 +16,7 @@ import pytest
 
 from shellguard import signing
 from shellguard.agent.llm import ScriptedLLM
+from shellguard.agent.supervisor import AgentDecider, RulesDecider, supervise
 from shellguard.audit import read, verify
 from shellguard.oip import envelope
 from shellguard.oip.client import OipClient, OipError, session_meta
@@ -85,6 +92,44 @@ def test_deny_leads_to_error_with_evidence(home):
     final = run_to_end(c, on_request=lambda m: c.respond(m, False, "not now"))
     assert final["op"] == "error" and final["body"]["code"] == "task_failed"
     assert final["body"]["verification"]["passed"] is False
+    host.wait(30)
+
+
+def test_agent_agent_supervisor_rules(home):
+    host = start(home, [FIX, {"final": "fixed"}])
+    op = client(home)
+    op.connect("controller", "test")
+    sup = client(home, "supervisor")
+    logs = []
+    t = threading.Thread(target=lambda: logs.append(supervise(sup, RulesDecider(["apply_config", "reload_nginx"]),
+                                                               log=logs.append)), daemon=True)
+    t.start()
+    time.sleep(0.3)
+    op.input("fix it")
+    final = run_to_end(op)
+    t.join(10)
+    assert final["op"] == "output"
+    closed = [m for m in json.loads("[" + ",".join(
+        l for l in (host.dir / "journal.jsonl").read_text().splitlines()) + "]") if
+              m["msg"]["op"] == "event" and m["msg"]["body"].get("kind") == "request_closed"]
+    assert closed and closed[0]["msg"]["body"]["responder"] == "supervisor"
+    host.wait(30)
+
+
+def test_agent_agent_supervisor_is_a_connectonion_agent(home):
+    """The supervisor's decision is a tool call made by a real ConnectOnion Agent (scripted model)."""
+    host = start(home, [FIX, {"final": "fixed"}])
+    op = client(home)
+    op.connect("controller", "test")
+    decider = AgentDecider(ScriptedLLM([{"tool": "approve", "args": {"reason": "minimal, matches the error log"}},
+                                        {"final": "approved"}]), ["apply_config", "reload_nginx"])
+    sup = client(home, "supervisor")
+    t = threading.Thread(target=lambda: supervise(sup, decider, log=lambda s: None), daemon=True)
+    t.start()
+    time.sleep(0.3)
+    op.input("fix it")
+    final = run_to_end(op)
+    assert final["op"] == "output"
     host.wait(30)
 
 
