@@ -28,11 +28,17 @@ The agent is served with ConnectOnion's `host()`, and people and other
 agents reach it with `connectonion.connect()`. Approvals, interrupts and
 resumes all travel over ConnectOnion's own signed protocol.
 
-**Demo:** a live run with `co/gemini-4-hydrogen`, recorded with asciinema
-([`docs/shellguard-demo.cast`](docs/shellguard-demo.cast), 47 s; play it with
-`asciinema play docs/shellguard-demo.cast`). The agent finds a forgotten
-service holding port 80, asks twice for approval, and the fix is
-independently verified:
+<p align="center">
+  <img src="docs/shellguard-demo.svg" alt="ShellGuard fixing a port conflict on web01: investigation, two approvals, verified fix" width="100%">
+</p>
+
+A live run with `co/gemini-4-hydrogen`. The agent finds a forgotten service
+holding port 80, asks twice for approval, and the fix is independently
+verified. Recorded with asciinema: [`docs/shellguard-demo.cast`](docs/shellguard-demo.cast)
+(47 s), or `asciinema play docs/shellguard-demo.cast`.
+
+<details>
+<summary>Transcript excerpt</summary>
 
 ```text
 $ shellguard investigate --scenario port_conflict
@@ -62,6 +68,8 @@ Approve as operator? [y/N] y
   [pass] health status=200
 Verified: resolved  (audit head 3cff4655013d2850…)
 ```
+
+</details>
 
 ## Features
 
