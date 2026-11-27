@@ -6,6 +6,7 @@
 It diagnoses and repairs a broken Linux service inside a real OS sandbox, and
 asks a human or another agent before changing anything.
 
+[![CI](https://github.com/dprakosa/ShellGuard/actions/workflows/ci.yml/badge.svg)](https://github.com/dprakosa/ShellGuard/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![Platform](https://img.shields.io/badge/platform-Linux%20x86__64-lightgrey)
 ![Built with ConnectOnion](https://img.shields.io/badge/built%20with-ConnectOnion-6f42c1)
@@ -281,6 +282,7 @@ shellguard experiment run --restrict-status --id feedback-r2 --out results/statu
 
 ```bash
 make test                        # ~190 tests, ~2 min, no API key: a scripted model drives the real stack
+.venv/bin/ruff check shellguard tests
 .venv/bin/pytest -m live         # opt-in: real model runs (needs `co auth`)
 shellguard sandbox-exec 'ps; echo x > /etc/nginx/x'   # try the sandbox directly
 shellguard log --verify          # check an audit trail
@@ -311,6 +313,7 @@ tests/            keyless suite; test_live.py is opt-in
 - [SANDBOX.md](SANDBOX.md): the six sandbox controls, how each is enforced and the test that proves it.
 - [OIP-NOTES.md](OIP-NOTES.md): ConnectOnion's oip/0.1 mapped onto OIP-0001's nine operations, gaps, and suggestions.
 - [results/](results): experiment protocols and reports.
+- [CHANGELOG.md](CHANGELOG.md): release notes.
 
 ## Acknowledgements
 
