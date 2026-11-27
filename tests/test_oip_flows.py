@@ -82,8 +82,14 @@ def test_human_agent_flow_to_output(home):
     assert verify_signatures(host.dir / "journal.jsonl") == (True, [])
     run_dir = Path(json.loads((host.dir / "session.json").read_text())["run_dir"])
     assert verify(run_dir / "audit.jsonl", expect_head=final["body"]["audit_head"])[0]
-    kinds = [r["kind"] for r in read(run_dir / "audit.jsonl")]
-    assert "oip.in" in kinds and "oip.out" in kinds
+    records = list(read(run_dir / "audit.jsonl"))
+    assert records[0]["kind"] == "oip.session_open"
+    assert any(r["kind"] == "oip.in" and r["data"]["msg"]["op"] == "connect" for r in records)
+    assert any(r["kind"] == "oip.out" and r["data"]["msg"]["op"] == "output" for r in records)
+    commands = [r["data"]["command"] for r in records if r["kind"] == "service.command"]
+    assert "nginx -t 2>&1" in commands
+    assert any("/tmp/.sg-verify" in cmd for cmd in commands)
+    assert any("/etc/nginx.staged" in cmd for cmd in commands)
 
 
 def test_deny_leads_to_error_with_evidence(home):

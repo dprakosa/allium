@@ -53,7 +53,7 @@ class Broker:
 
     # ---------------------------------------------------------------- helpers
     def _sh(self, script: str, *, reap: bool = True):
-        return self.env.exec(script, profile="service", reap=reap)
+        return self.env.service_command(script, self.audit, reap=reap)
 
     def _health(self) -> dict:
         h = self.scenario.get("health", {"url": "http://127.0.0.1/health", "expect_status": 200, "expect_body": "ok\n"})

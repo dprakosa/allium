@@ -62,6 +62,7 @@ class RunConfig:
     home: Optional[Path] = None
     runs_dir: Optional[Path] = None
     model_label: str = ""
+    session_audit: Optional[Path] = None
 
 
 class UI:
@@ -162,6 +163,8 @@ class Run:
         run_dir.mkdir(parents=True, exist_ok=True)
         self.run_dir = run_dir
         audit_path = run_dir / "audit.jsonl"
+        if cfg.session_audit is not None:
+            audit_path.symlink_to(cfg.session_audit)
         audit = AuditLog(audit_path, actor="session")
         self.audit = audit
         spec = env.scenario_spec()
@@ -197,7 +200,7 @@ class Run:
                         continue
                 break
             self.ui.state("verifying")
-            verification = verify(env)
+            verification = verify(env, audit)
             audit.append("verification", **verification)
             if error:
                 status = "error"

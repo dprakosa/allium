@@ -301,6 +301,10 @@ class Environment:
         return p.read_text(errors="replace") if p.exists() else ""
 
     # -------------------------------------------------------------- execution
+    def service_command(self, command, audit, *, reap=True) -> ExecResult:
+        audit.append("service.command", command=command)
+        return self.exec(command, profile="service", reap=reap)
+
     def exec(
         self,
         command: str,

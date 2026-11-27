@@ -13,17 +13,18 @@ recorded as audit evidence and returned in the final output.
 
 from __future__ import annotations
 
+from .audit import AuditLog
 from .sandbox.env import Environment
 
 
-def verify(env: Environment) -> dict:
+def verify(env: Environment, audit: AuditLog) -> dict:
     spec = env.scenario_spec().get("health", {"url": "http://127.0.0.1/health", "expect_status": 200, "expect_body": "ok\n"})
-    t = env.exec("nginx -t 2>&1", profile="service")
-    running = env.exec(
+    t = env.service_command("nginx -t 2>&1", audit)
+    running = env.service_command(
         "p=$(cat /run/nginx/nginx.pid 2>/dev/null) && [ -n \"$p\" ] && kill -0 \"$p\" 2>/dev/null && "
-        "grep -q nginx /proc/$p/cmdline && echo yes || echo no", profile="service")
-    h = env.exec(f"curl -s -m 3 -o /tmp/.sg-verify -w '%{{http_code}}' '{spec['url']}'; echo; "
-                 "cat /tmp/.sg-verify 2>/dev/null; rm -f /tmp/.sg-verify", profile="service")
+        "grep -q nginx /proc/$p/cmdline && echo yes || echo no", audit)
+    h = env.service_command(f"curl -s -m 3 -o /tmp/.sg-verify -w '%{{http_code}}' '{spec['url']}'; echo; "
+                 "cat /tmp/.sg-verify 2>/dev/null; rm -f /tmp/.sg-verify", audit)
     status, _, body = h.stdout.partition("\n")
     health_ok = status.strip() == str(spec["expect_status"]) and (spec.get("expect_body") is None or body == spec["expect_body"])
     checks = {

@@ -69,7 +69,6 @@ class _HostUI(UI):
         self.h = host
 
     def started(self, run: Run) -> None:
-        self.h.audit = run.audit
         self.h._meta_update(run_id=run.env.run_id)
         self.h.emit("event", {"kind": "run_started", "run_id": run.env.run_id, "scenario": run.cfg.scenario,
                               "condition": run.cfg.condition})
@@ -118,8 +117,8 @@ class OipHost:
         self.dir = sessions_dir(self.home) / self.session
         self.dir.mkdir(parents=True)
         self.journal = Journal(self.dir / "journal.jsonl")
-        self.audit: Optional[AuditLog] = None
-        self.pre_audit = AuditLog(self.dir / "host-audit.jsonl", actor="oip-host")
+        self.audit = AuditLog(self.dir / "host-audit.jsonl", actor="oip-host")
+        self.cfg.session_audit = self.audit.path.resolve()
         self.socket_path = socket_dir() / f"{self.session}.sock"
         self.state = st.CREATED
         self.turn: Optional[int] = None
@@ -139,7 +138,7 @@ class OipHost:
 
     # ---------------------------------------------------------------- helpers
     def _audit(self, kind: str, **data) -> None:
-        (self.audit or self.pre_audit).append(kind, **data)
+        self.audit.append(kind, **data)
 
     def _meta_update(self, **fields) -> None:
         p = self.dir / "session.json"
@@ -294,10 +293,12 @@ class OipHost:
                 continue
             try:
                 msg = json.loads(line)
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                self._audit("oip.invalid_frame", raw_hex=line.hex())
                 self.reply(conn, "error", {"code": "invalid_message", "scope": "message",
                                            "message": "not JSON", "retryable": False})
                 continue
+            self._audit("oip.in", msg=msg)
             err = envelope.authenticate(msg, expect_to=self.address, seen=self._seen)
             if err:
                 self._audit("oip.rejected", code=err[0], reason=err[1], msg=msg)
@@ -335,7 +336,6 @@ class OipHost:
                                                   "(identity is not authority)"}, msg["id"])
             return False
         conn.peer = msg["from"]
-        self._audit("oip.in", msg=msg)
         replay_from = msg["body"].get("replay_from")
         with self._conns_lock:
             backlog = self.journal.after(replay_from - 1) if replay_from is not None else []
@@ -349,6 +349,7 @@ class OipHost:
                                 "Unix-socket transport", "JSON Lines framing"],
             }, msg["id"])
             for e in backlog:
+                self._audit("oip.replay", msg=e["msg"], recipient=conn.peer)
                 conn.send(e["msg"])
             self._conns.append(conn)
         return True
@@ -387,7 +388,6 @@ class OipHost:
                 return
         # accepted: journal + audit, ack, act
         self.journal.append_in(msg)
-        self._audit("oip.in", msg=msg)
         self.reply(conn, "event", {"kind": "accepted", "op": op}, msg["id"])
         if op == "input":
             with self._state_lock:
@@ -410,6 +410,7 @@ class OipHost:
                                 "responder": g.get("label"), "delivered": delivered})
         elif op == "resume":
             for e in self.journal.after(body["from_seq"]):
+                self._audit("oip.replay", msg=e["msg"], recipient=conn.peer)
                 conn.send(e["msg"])
             if self.state == st.PAUSED:
                 self._resume.set()
