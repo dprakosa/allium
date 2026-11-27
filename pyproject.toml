@@ -1,14 +1,29 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "shellguard"
 version = "0.1.0"
-description = "A ConnectOnion troubleshooting agent that repairs a broken Linux service inside a real OS sandbox, driven over OIP-0001."
+description = "A sandboxed troubleshooting agent built on ConnectOnion"
 readme = "README.md"
-requires-python = ">=3.11"  # connectonion 1.9.6 declares Requires-Python >=3.11
-license = { text = "Apache-2.0" }
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Danar Prakosa" }]
+keywords = ["ai-agents", "sandbox", "bubblewrap", "seccomp", "connectonion", "nginx", "ops"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: System Administrators",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Security",
+    "Topic :: System :: Systems Administration",
+]
 dependencies = [
     "connectonion==1.9.6",
     "pyseccomp>=0.1.2",
@@ -16,7 +31,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "ruff>=0.15"]
+
+[project.urls]
+Homepage = "https://github.com/dprakosa/ShellGuard"
+Repository = "https://github.com/dprakosa/ShellGuard"
+Issues = "https://github.com/dprakosa/ShellGuard/issues"
 
 [project.scripts]
 shellguard = "shellguard.cli:main"
@@ -31,6 +51,10 @@ shellguard = ["scenarios/**/*"]
 testpaths = ["tests"]
 markers = [
   "sandbox: needs bubblewrap, a systemd user session and the base rootfs (run `shellguard setup`)",
-  "live: calls a real LLM; opt-in with `pytest -m live`",
+  "live: calls a real model; opt-in with `pytest -m live`",
 ]
 addopts = "-m 'not live'"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
