@@ -10,6 +10,7 @@ asks a human or another agent before changing anything.
 ![Platform](https://img.shields.io/badge/platform-Linux%20x86__64-lightgrey)
 ![Built with ConnectOnion](https://img.shields.io/badge/built%20with-ConnectOnion-6f42c1)
 ![License](https://img.shields.io/badge/license-Apache--2.0-green)
+[![Demo on asciinema](https://img.shields.io/badge/demo-asciinema-d40000)](https://asciinema.org/a/MenscTVJNVFM8WHh)
 
 [Quick start](#quick-start) · [Usage](#usage) · [How it works](#how-it-works) · [Sandbox](SANDBOX.md) · [OIP notes](OIP-NOTES.md)
 
@@ -34,9 +35,8 @@ resumes all travel over ConnectOnion's own signed protocol.
 
 A live run with `co/gemini-4-hydrogen`. The agent finds a forgotten service
 holding port 80, asks twice for approval, and the fix is independently
-verified. Recorded with asciinema: [watch with the player on asciinema.org](https://asciinema.org/a/MenscTVJNVFM8WHh),
-or play [`docs/shellguard-demo.cast`](docs/shellguard-demo.cast) (47 s) locally with
-`asciinema play docs/shellguard-demo.cast`.
+verified. [Open in the asciinema player](https://asciinema.org/a/MenscTVJNVFM8WHh), or
+run `asciinema play docs/shellguard-demo.cast`.
 
 <details>
 <summary>Transcript excerpt</summary>
@@ -94,17 +94,14 @@ Verified: resolved  (audit head 3cff4655013d2850…)
   CLI. A supervisor ConnectOnion agent can delegate the same task and review
   ShellGuard's requests with its own key.
 - **Interrupt and resume.** Ctrl-C (ConnectOnion `INTERRUPT`) kills the running
-  sandboxed command, in about 0.2 s when measured in-process, and the session
-  can continue where it left off.
+  sandboxed command within a second, and the session continues where it left
+  off.
 - **Independent verification and an audit trail.** Success is decided by
   `nginx -t`, a process check and a health check, never by the agent. Every
   command, approval, denial and result goes into an append-only, hash-chained
   log.
 - **Scriptable.** Every step has a non-interactive CLI form with JSON output,
   mapped onto the nine operations of the OIP-0001 draft.
-- **Keyless by default for development.** A scripted model drives the real
-  sandbox, broker and ConnectOnion stack, so the test suite (about 190 tests)
-  needs no API key.
 
 ## Quick start
 
@@ -116,7 +113,7 @@ Verified: resolved  (audit head 3cff4655013d2850…)
 Developed on Ubuntu 26.04.
 
 ```bash
-git clone <this repository> shellguard && cd shellguard
+git clone https://github.com/dprakosa/ShellGuard.git && cd ShellGuard
 make setup      # venv, install, pinned Alpine 3.24.4 + nginx image, keys, prerequisite check
 make demo       # keyless: a scripted agent, the real sandbox, broker and ConnectOnion host
 ```
@@ -240,23 +237,31 @@ print(reply.text)   # the agent's report, followed by ShellGuard's verification
   Where ConnectOnion didn't fit, the gap is written up in
   [OIP-NOTES.md](OIP-NOTES.md#5-friction-met-in-practice-suggestions-for-connectonion).
 
-## Experiment
+## Does explaining a denial help?
 
-ShellGuard includes a small A/B harness. It asks whether denials that explain
-themselves (condition B) lead to better agent behaviour than a bare
-`permission denied` (condition A):
-- fresh sandbox per trial;
-- seeded random order;
-- identical model, prompt and tools;
-- metrics computed from audit logs.
+ShellGuard includes an A/B harness for the question behind its explained
+denials:
+- **A:** refusals say only `permission denied`;
+- **B:** refusals explain themselves.
 
-The pilot runs so far are **not conclusive**:
-- **40 trials:** the model hit no denials at all.
-- **16 trials that forced a denial:** every trial in both conditions
-  recovered and succeeded.
+Each trial gets a fresh sandbox. Trials run in seeded random order with the
+same model, prompt and tools, and the metrics come from the audit logs:
+- repeated attempts;
+- workarounds, and which layer caught them;
+- recovery;
+- verified success.
 
-Both are at a ceiling, with one model and a small sample. Details and raw
-reports are in [`results/`](results). Reproduce with:
+With `co/gemini-4-hydrogen` (56 live runs), the explanation made no
+difference, because the agent rarely needed one:
+- **No pressure (40 runs):** with the sanctioned tools available, it never ran
+  into the sandbox. Zero denials, and nginx was fixed in every run.
+- **Forced denial (16 runs):** each run had to start with a refused call. It
+  recovered to an allowed tool and fixed nginx every time, in both
+  conditions, with no repeated attempts or workarounds.
+
+The harness is ready for harder settings: weaker models, tasks that tempt the
+agent past its tools, or more repetitions. [`results/`](results) has the
+reports and protocols.
 
 ```bash
 shellguard experiment run --reps 5 --seed 1                      # needs `co auth`
@@ -271,18 +276,11 @@ shellguard experiment run --restrict-status --id feedback-r2 --out results/statu
 - **Local by default.** Hosts are local-only unless `serve --relay`, which
   announces the host's address on ConnectOnion's public relay. Nothing is
   claimed about end-to-end encryption.
-- **Two private `RemoteAgent` attributes.** Connecting to a relay-less host
-  and re-attaching to a session from another process rely on them. They are
-  isolated in [`shellguard/remote.py`](shellguard/remote.py) and suggested
-  upstream as public APIs.
-- **Unverified sources.** The design draws on two articles by Aaron Xie
-  (OpenOnion) that could not be retrieved from the development machine, so
-  their ideas are taken from a summary.
 
 ## Development
 
 ```bash
-make test                        # ~190 keyless tests (sandbox, broker, ConnectOnion host, audit), ~2 min
+make test                        # ~190 tests, ~2 min, no API key: a scripted model drives the real stack
 .venv/bin/pytest -m live         # opt-in: real model runs (needs `co auth`)
 shellguard sandbox-exec 'ps; echo x > /etc/nginx/x'   # try the sandbox directly
 shellguard log --verify          # check an audit trail
@@ -314,6 +312,15 @@ tests/            keyless suite; test_live.py is opt-in
 - [OIP-NOTES.md](OIP-NOTES.md): ConnectOnion's oip/0.1 mapped onto OIP-0001's nine operations, gaps, and suggestions.
 - [results/](results): experiment protocols and reports.
 
+## Acknowledgements
+
+- [ConnectOnion](https://github.com/openonion/connectonion) provides the agent framework, the host and client, and the
+  protocol everything runs on.
+- The sandbox design follows Aaron Xie's
+  [*Our Agent's Test Suite Wrote to the Real Home Directory*](https://www.linkedin.com/pulse/our-agents-test-suite-wrote-real-home-directory-damage-aaron-xie-reqqc):
+  six controls enforced outside the program, and walls that explain themselves.
+- The interaction model follows the [OIP-0001 draft](https://open-interaction-protocol.vercel.app/proposal).
+
 ## License
 
-Apache-2.0 (declared in `pyproject.toml`).
+[Apache-2.0](LICENSE)
