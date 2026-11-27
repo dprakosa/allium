@@ -1,12 +1,19 @@
-"""Manage the sandbox and its approval keys."""
+"""Manage the sandbox, approval keys, and audit trail."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from .errors import SandboxUnavailable, ShellGuardError
+
+def _home() -> Path:
+    from .signing import home
+
+    return home()
+
 
 # ------------------------------------------------------------------ sandbox
 def _cmd_setup(a) -> int:
@@ -53,6 +60,30 @@ def _cmd_keys_init(a) -> int:
     return 0
 
 
+def _cmd_log(a) -> int:
+    from . import audit
+
+    path = a.path or (_home() / "runs" / "latest" / "audit.jsonl")
+    if a.verify:
+        ok, problems = audit.verify(path, expect_head=a.expect_head)
+        print(json.dumps({"ok": ok, "path": str(path), "problems": problems}, indent=2) if a.json
+              else ("audit log OK: " + str(path) if ok else "audit log FAILED:\n  " + "\n  ".join(problems)))
+        return 0 if ok else 4
+    for rec in audit.read(path):
+        if a.json:
+            print(json.dumps(rec, ensure_ascii=False))
+            continue
+        d = rec["data"]
+        if rec["kind"].startswith("oip."):
+            m = d.get("msg", {})
+            summary = f"{m.get('op')} {m.get('body', {}).get('kind') or m.get('body', {}).get('code') or ''}".strip()
+        else:
+            summary = d.get("command") or d.get("op") or d.get("name") or d.get("rule") or d.get("status") or ""
+        extra = f" [{d['layer']}/{d['control']}]" if rec["kind"] == "denial" else ""
+        print(f"{rec['seq']:>5} {rec['actor']:<12} {rec['kind']:<20}{extra} {summary}")
+    return 0
+
+
 # ------------------------------------------------------------------- parser
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="shellguard", description=__doc__,
@@ -73,6 +104,13 @@ def build_parser() -> argparse.ArgumentParser:
     k = sub.add_parser("keys", help="approver identities (ConnectOnion address keys)")
     ksub = k.add_subparsers(dest="keys_cmd", required=True)
     ksub.add_parser("init", help="create operator, supervisor and host keys and approvers.json").set_defaults(fn=_cmd_keys_init)
+
+    lg = sub.add_parser("log", help="show or verify the audit trail (default: latest run)")
+    lg.add_argument("--path", type=Path)
+    lg.add_argument("--verify", action="store_true")
+    lg.add_argument("--expect-head", help="head hash recorded elsewhere, e.g. in the OIP output (detects truncation up to it)")
+    lg.add_argument("--json", action="store_true")
+    lg.set_defaults(fn=_cmd_log)
 
     return p
 
