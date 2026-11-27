@@ -1,10 +1,7 @@
-"""System prompt. Identical in both experimental conditions.
+"""System prompt: the job and the tools.
 
-Deliberately does *not* pre-explain the sandbox's rules (read-only config,
-no signals, no network). In a real deployment the agent learns the rules
-by running into them, and the denial messages are the only place where the
-rules are explained. That is exactly the variable the experiment manipulates.
-The prompt describes the job and the tools, nothing more.
+The agent learns the sandbox's rules from explained denials. (Rewritten in the
+workspace redesign to state the boundary up front; see docs/design.md.)
 """
 
 SYSTEM_PROMPT = """\

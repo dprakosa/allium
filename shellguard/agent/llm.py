@@ -5,8 +5,7 @@
   connectonion 1.9.6 ``core/llm.py``). Keyless tests drive the real Agent
   loop, real tools, real sandbox and real broker with it.
 * ``make_llm``: the live model via ``connectonion.core.llm.create_llm``, with
-  sampling parameters pinned (e.g. temperature) so both experimental
-  conditions call the model identically. ``create_llm``'s providers accept
+  sampling parameters pinned (e.g. temperature). ``create_llm``'s providers accept
   extra ``complete(**kwargs)``; ``Agent`` itself passes none, hence the wrapper.
 """
 

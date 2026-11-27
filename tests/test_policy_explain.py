@@ -65,19 +65,16 @@ def test_unparseable_command_is_not_blocked_but_flagged():
     assert d.allowed and d.unparsed
 
 
-def test_condition_rendering_is_the_only_difference():
+def test_denial_renders_every_field():
     d = policy.check("nginx -s reload").denials[0]
-    assert d.render("A") == "permission denied"
-    b = d.render("B")
-    assert b.startswith("DENIED [policy/processes]")
+    text = d.render()
+    assert text.startswith("DENIED [policy/processes]")
     for part in (d.reason, d.permitted, d.next_step):
-        assert part in b
-    with pytest.raises(ValueError):
-        d.render("C")
+        assert part in text
 
 
 def test_os_fact_explanation_covers_every_control():
     for control in ("filesystem", "processes", "network", "credentials", "compute", "lifetime", "unknown"):
         d = explain.from_os_fact({"control": control, "refused": "x", "basis": "test", "evidence": "e"}, "cmd")
         assert d.layer == "os" and d.reason and d.permitted and d.next_step
-        assert explain.render_all([d, d], "A") == "permission denied"
+        assert explain.render_all([d, d]).count("DENIED [os/") == 2

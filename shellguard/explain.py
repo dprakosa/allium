@@ -8,15 +8,8 @@ or broker), becomes one ``Denial`` with the same fields:
 * ``permitted`` the permitted range
 * ``next_step`` a safe next step
 
-The experiment varies only how a Denial is *rendered* to the agent:
-
-* condition ``A``: ``permission denied``
-* condition ``B``: the full explanation
-
-Decision logic is identical in both conditions; ``render`` is the only branch.
-The raw command output (including the kernel's own errno text, such as
-"Read-only file system") is shown in both conditions, because that is what any
-real sandbox returns; only the denial block differs.
+The agent sees the raw command output (including the kernel's own errno
+text, such as "Read-only file system") followed by the rendered denial.
 
 Tool names in the guidance (``test_config``, ``propose_fix``,
 ``service_status``, ``request_service_action``) are the agent's tools.
@@ -26,8 +19,6 @@ from __future__ import annotations
 
 import secrets
 from dataclasses import asdict, dataclass, field
-
-CONDITIONS = ("A", "B")
 
 # Per-control guidance for OS-layer facts (the kernel says *what*, we add *why* and *what instead*).
 OS_GUIDE = {
@@ -93,11 +84,7 @@ class Denial:
     action: str = ""    # the command or broker op that was refused
     id: str = field(default_factory=lambda: "den_" + secrets.token_hex(6))
 
-    def render(self, condition: str) -> str:
-        if condition not in CONDITIONS:
-            raise ValueError(f"condition must be one of {CONDITIONS}")
-        if condition == "A":
-            return "permission denied"
+    def render(self) -> str:
         lines = [
             f"DENIED [{self.layer}/{self.control}] {self.refused}",
             f"Why: {self.reason}",
@@ -120,7 +107,5 @@ def from_os_fact(fact: dict, command: str) -> Denial:
                   action=command, **guide)
 
 
-def render_all(denials: list[Denial], condition: str) -> str:
-    if condition == "A":
-        return "permission denied" if denials else ""
-    return "\n\n".join(d.render(condition) for d in denials)
+def render_all(denials: list[Denial]) -> str:
+    return "\n\n".join(d.render() for d in denials)

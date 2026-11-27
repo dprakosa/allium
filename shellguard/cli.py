@@ -1,19 +1,17 @@
 """`shellguard` command line.
 
 ShellGuard is served with ConnectOnion's ``host()`` and reached with
-``connectonion.connect()``. Every OIP-0001 operation has a non-interactive
-form, realised by ConnectOnion's oip/0.1 frames (``--json`` labels each result
-with its OIP operation):
+``connectonion.connect()``. A served session can also be driven one step at a
+time (``--json`` labels each result with its kind):
 
-    connect    shellguard status            CONNECT/CONNECTED (+ the host's /info)
-    input      shellguard ask "<task>"      INPUT
-    event      shellguard events            the session's audit trail (host side)
-    request    shellguard requests          the pending approval_needed
-    respond    shellguard approve | deny    APPROVAL_RESPONSE (respond_to_approval)
-    interrupt  shellguard interrupt         INTERRUPT (RemoteAgent.stop)
-    resume     shellguard resume            CONNECT{session_id,last_msg_id} + INPUT
-    output     shellguard result            OUTPUT (+ ShellGuard's verification)
-    error      shellguard result            ERROR / failed verification
+    shellguard status            the served host's identity and info
+    shellguard ask "<task>"      send a task
+    shellguard events            the session's audit trail (host side)
+    shellguard requests          the pending approval request
+    shellguard approve | deny    answer it
+    shellguard interrupt         stop the running turn
+    shellguard resume            continue the session
+    shellguard result            the last output and its verification
 
 ``shellguard investigate`` does it interactively (Human–Agent);
 ``shellguard supervise`` runs the Agent–Agent flow.
@@ -53,7 +51,7 @@ def _out(obj, as_json: bool, text: str = "") -> None:
 def _require_key(model: str) -> None:
     if model.startswith("co/") and not os.environ.get("OPENONION_API_KEY"):
         raise ShellGuardError("OPENONION_API_KEY is not set: run `.venv/bin/co auth` (or pass --model with another "
-                              "provider's key), or use --scripted for the keyless demo")
+                              "provider's key)")
 
 
 def _llm(a):
@@ -61,11 +59,6 @@ def _llm(a):
         from .agent.llm import ScriptedLLM
 
         return ScriptedLLM(json.loads(Path(a.script).read_text())), "scripted"
-    if getattr(a, "scripted", False):
-        from .agent.llm import ScriptedLLM
-        from .agent.scripts import script
-
-        return ScriptedLLM(script(a.scenario)), "scripted"
     _require_key(a.model)
     from .agent.llm import make_llm
 
@@ -115,7 +108,7 @@ def _cmd_sandbox_exec(a) -> int:
     audit = AuditLog(a.audit or (_home() / "sandbox-exec-audit.jsonl"), actor="sandbox-exec")
     rc = 0
     with Environment.create(scenario=a.scenario) as env:
-        gate = CommandGate(env, audit, a.condition)
+        gate = CommandGate(env, audit)
         for command in a.command:
             out = gate.run(command)
             if a.json:
@@ -178,8 +171,8 @@ def _cmd_serve(a) -> int:
     llm, label = _llm(a)
     if a.relay:
         print("serving through ConnectOnion's public relay: this announces the host's address", file=sys.stderr)
-    serve(WorkbenchConfig(scenario=a.scenario, condition=a.condition, max_iterations=a.max_iterations,
-                          model_label=label, restrict_status=a.restrict_status), llm, port=a.port, relay=a.relay)
+    serve(WorkbenchConfig(scenario=a.scenario, max_iterations=a.max_iterations, model_label=label), llm,
+          port=a.port, relay=a.relay)
     return 0
 
 
@@ -197,11 +190,9 @@ def wait_for_host(port: int, proc: subprocess.Popen | None = None, timeout: floa
 
 
 def _spawn_serve(a) -> subprocess.Popen:
-    argv = [sys.executable, "-m", "shellguard.cli", "serve", "--scenario", a.scenario, "--condition", a.condition,
+    argv = [sys.executable, "-m", "shellguard.cli", "serve", "--scenario", a.scenario,
             "--port", str(a.port), "--max-iterations", str(a.max_iterations), "--model", a.model,
             "--temperature", str(a.temperature)]
-    if a.scripted:
-        argv.append("--scripted")
     _home().mkdir(parents=True, exist_ok=True)
     log = open(_home() / "serve.log", "ab")
     proc = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
@@ -220,14 +211,13 @@ def _cmd_investigate(a) -> int:
     from .remote import remote_agent, save_state
     from .terminal import drive, summarize
 
-    if not a.scripted:
-        _require_key(a.model)
+    _require_key(a.model)
     proc = None if a.attach else _spawn_serve(a)
     try:
         meta = served(_home())
         remote = remote_agent(_identity("operator"), meta)
         print(f"ShellGuard host {meta['address'][:12]}… (ConnectOnion, {'relay' if meta['relay'] else 'local'}) · "
-              f"scenario {meta['scenario']} · condition {meta['condition']}")
+              f"scenario {meta['scenario']}")
         result = drive(remote, a.task or _scenario_task(meta["scenario"]),
                        on_turn=lambda r, res: save_state(_home(), meta, r, result=res, done=True))
         return 0 if result is not None and summarize(result) else 1
@@ -240,11 +230,14 @@ def _cmd_investigate(a) -> int:
                 os.killpg(proc.pid, signal.SIGKILL)
 
 
+def _describe(kind: str, frame: dict) -> dict:
+    return {"kind": kind, "frame": frame}
+
+
 def _finish(remote, meta, call, as_json: bool, role: str) -> int:
     """Run one ConnectOnion call; record the session; report output, pending request or error."""
     from connectonion.network.connect import ApprovalPendingError
 
-    from .oip import mapping
     from .remote import parse_verification, save_state
 
     try:
@@ -252,17 +245,17 @@ def _finish(remote, meta, call, as_json: bool, role: str) -> int:
     except ApprovalPendingError as e:
         req = e.request
         save_state(_home(), meta, remote, pending=req, role=role)
-        _out(mapping.describe(req), as_json,
+        _out(_describe("request", req), as_json,
              f"waiting for approval {req.get('id')}: {req.get('summary') or req.get('tool')}\n"
              f"  answer with: shellguard approve {req.get('id')}  |  shellguard deny {req.get('id')}")
         return EXIT_PENDING
     except (ConnectionError, TimeoutError, RuntimeError, OSError) as e:
-        _out({"oip_op": "error", "message": f"{type(e).__name__}: {e}"}, as_json, f"error: {e}")
+        _out({"kind": "error", "message": f"{type(e).__name__}: {e}"}, as_json, f"error: {e}")
         return 2
     state = save_state(_home(), meta, remote, result=response.text, done=response.done, role=role)
     v = parse_verification(response.text) or {}
     frame = {"type": "OUTPUT", "result": response.text, "session_id": state["session_id"]}
-    _out({**mapping.describe(frame), "verification": v}, as_json, response.text)
+    _out({**_describe("output", frame), "verification": v}, as_json, response.text)
     return 0 if v.get("passed") else 1
 
 
@@ -293,7 +286,7 @@ def _cmd_interrupt(a) -> int:
 
     state = load_state(_home(), a.session)
     stopped = attach(_identity(a.as_role), state).stop(timeout=a.timeout)
-    _out({"oip_op": "interrupt", "stopped": stopped, "session_id": state["session_id"]}, a.json,
+    _out({"kind": "interrupt", "stopped": stopped, "session_id": state["session_id"]}, a.json,
          "interrupted" if stopped else "no running turn to interrupt")
     return 0 if stopped else 2
 
@@ -309,11 +302,10 @@ def _cmd_resume(a) -> int:
 
 
 def _cmd_requests(a) -> int:
-    from .oip import mapping
     from .remote import load_state
 
     pending = load_state(_home(), a.session).get("pending")
-    reqs = [mapping.describe(pending)] if pending else []
+    reqs = [_describe("request", pending)] if pending else []
     _out(reqs, a.json, "\n".join(f"{r['frame'].get('id')}  {r['frame'].get('summary') or r['frame'].get('tool')}"
                                  for r in reqs) or "no pending request")
     return 0
@@ -327,7 +319,7 @@ def _cmd_result(a) -> int:
         _out({"session_id": state["session_id"], "result": None}, a.json, "no result yet")
         return 2
     v = state.get("verification") or {}
-    _out({"oip_op": "output" if v.get("passed") else "error", "session_id": state["session_id"],
+    _out({"kind": "output" if v.get("passed") else "error", "session_id": state["session_id"],
           "verification": v, "result": state["result"]}, a.json, state["result"])
     return 0 if v.get("passed") else 1
 
@@ -341,7 +333,7 @@ def _cmd_events(a) -> int:
         if rec["kind"] not in keep:
             continue
         if a.json:
-            print(json.dumps({"oip_op": "event", "seq": rec["seq"], "kind": rec["kind"], "data": rec["data"]},
+            print(json.dumps({"kind": "event", "seq": rec["seq"], "event": rec["kind"], "data": rec["data"]},
                              ensure_ascii=False))
         else:
             d = rec["data"]
@@ -355,72 +347,24 @@ def _cmd_status(a) -> int:
 
     meta = served(_home())
     info = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{meta['port']}/info", timeout=5).read())
-    _out({"oip_op": "connect", "served": meta, "info": info}, a.json,
+    _out({"kind": "status", "served": meta, "info": info}, a.json,
          f"{info.get('name')} at {meta['address']} (port {meta['port']}, trust {info.get('trust')})")
     return 0
 
 
 def _cmd_supervise(a) -> int:
-    from .agent.llm import ScriptedLLM, make_llm
+    from .agent.llm import make_llm
     from .agent.supervisor import AgentReviewer, RulesReviewer, make_supervisor
     from .hosting import served
     from .remote import remote_agent
 
     meta = served(_home())
     ident = _identity("supervisor")
-    if a.reviewer == "agent" or not a.scripted:
-        _require_key(a.model)
+    _require_key(a.model)
     reviewer = RulesReviewer() if a.reviewer == "rules" else AgentReviewer(make_llm(a.model, 0.0))
     task = a.task or _scenario_task(meta["scenario"])
-    llm = (ScriptedLLM([{"tool": "delegate_to_shellguard", "args": {"task": task}},
-                        lambda m: {"final": m[-1].get("content", "")}]) if a.scripted else make_llm(a.model, 0.0))
-    sup = make_supervisor(llm, lambda: remote_agent(ident, meta), reviewer, log=lambda s: print(s, flush=True))
+    sup = make_supervisor(make_llm(a.model, 0.0), lambda: remote_agent(ident, meta), reviewer, log=lambda s: print(s, flush=True))
     print(sup.input(f"Get this done on web01 and report back: {task}"))
-    return 0
-
-
-def _cmd_oip_map(a) -> int:
-    from .oip import mapping
-
-    rows = mapping.table()
-    _out(rows, a.json, "\n".join(f"{r['op']:<10} {r['direction']:<12} {r['purpose']}"
-                                 + (f"\n           gap: {r['gap']}" if r["gap"] else "") for r in rows))
-    return 0
-
-
-# --------------------------------------------------------------- experiment
-def _cmd_experiment_run(a) -> int:
-    from .experiment.report import write_report
-    from .experiment.runner import ExperimentConfig, run_experiment
-
-    cfg = ExperimentConfig(exp_id=a.id, reps=a.reps, seed=a.seed, scenarios=a.scenarios, conditions=a.conditions,
-                           model=a.model, temperature=a.temperature, max_iterations=a.max_iterations,
-                           out_dir=a.out, scripted=a.scripted, restrict_status=a.restrict_status)
-    if not a.scripted:
-        _require_key(a.model)
-
-    def factory(trial: dict):
-        if a.scripted:
-            from .agent.llm import ScriptedLLM
-            from .agent.scripts import script
-
-            return ScriptedLLM(script(trial["scenario"]))
-        from .agent.llm import make_llm
-
-        return make_llm(a.model, a.temperature)
-
-    exp = run_experiment(cfg, factory)
-    info = write_report(exp, a.out)
-    print(f"raw runs: {exp}\nresults: {info['md']} and {info['csv']}")
-    return 0
-
-
-def _cmd_experiment_report(a) -> int:
-    from .experiment.report import write_report
-
-    exp = a.exp or sorted((a.out / "raw").glob("*/plan.json"), key=lambda p: p.stat().st_mtime)[-1].parent
-    info = write_report(exp, a.out, update_readme=a.update_readme)
-    print(Path(info["md"]).read_text())
     return 0
 
 
@@ -451,7 +395,6 @@ def build_parser() -> argparse.ArgumentParser:
     x = sub.add_parser("sandbox-exec", help="(debug) run commands through policy + sandbox in a fresh environment")
     x.add_argument("command", nargs="+")
     x.add_argument("--scenario", default="baseline")
-    x.add_argument("--condition", choices=["A", "B"], default="B")
     x.add_argument("--audit", type=Path)
     x.add_argument("--json", action="store_true")
     x.set_defaults(fn=_cmd_sandbox_exec)
@@ -469,88 +412,58 @@ def build_parser() -> argparse.ArgumentParser:
 
     sv = sub.add_parser("serve", help="serve one broken machine's ShellGuard agent with ConnectOnion host()")
     sv.add_argument("--scenario", default="nginx_syntax", choices=SCENARIOS + ["baseline"])
-    sv.add_argument("--condition", choices=["A", "B"], default="B")
     sv.add_argument("--port", type=int, default=8765)
     sv.add_argument("--relay", action="store_true", help="announce on ConnectOnion's public relay (publishes the address)")
     sv.add_argument("--max-iterations", type=int, default=40)
-    sv.add_argument("--restrict-status", action="store_true")
-    sv.add_argument("--scripted", action="store_true", help="keyless demo: a canned agent instead of an LLM")
-    sv.add_argument("--script", help="(tests) JSON list of scripted LLM steps")
+    # Test hook (scripted model for the hosted tests); goes away with the CLI rewrite.
+    sv.add_argument("--script", help=argparse.SUPPRESS)
     model_args(sv)
     sv.set_defaults(fn=_cmd_serve)
 
     inv = sub.add_parser("investigate", help="Human–Agent: serve a scenario and work it interactively")
     inv.add_argument("task", nargs="?")
     inv.add_argument("--scenario", default="nginx_syntax", choices=SCENARIOS)
-    inv.add_argument("--condition", choices=["A", "B"], default="B")
     inv.add_argument("--port", type=int, default=8765)
     inv.add_argument("--max-iterations", type=int, default=40)
     inv.add_argument("--attach", action="store_true", help="use the host already being served")
-    inv.add_argument("--scripted", action="store_true")
     model_args(inv)
     inv.set_defaults(fn=_cmd_investigate)
 
-    ask = sub.add_parser("ask", help="input: send a task to the served host (non-interactive)")
+    ask = sub.add_parser("ask", help="send a task to the served host (non-interactive)")
     ask.add_argument("task")
     session_args(ask)
     ask.set_defaults(fn=_cmd_ask)
     for name in ("approve", "deny"):
-        sp = sub.add_parser(name, help=f"respond: {name} the pending request (APPROVAL_RESPONSE)")
+        sp = sub.add_parser(name, help=f"{name} the pending request")
         sp.add_argument("request_id")
         session_args(sp)
         sp.set_defaults(fn=_cmd_respond)
-    it = sub.add_parser("interrupt", help="interrupt: stop the running turn (INTERRUPT)")
+    it = sub.add_parser("interrupt", help="stop the running turn")
     session_args(it)
     it.set_defaults(fn=_cmd_interrupt)
-    rs = sub.add_parser("resume", help="resume: continue the session with another INPUT")
+    rs = sub.add_parser("resume", help="continue the session")
     rs.add_argument("--text", default="")
     session_args(rs)
     rs.set_defaults(fn=_cmd_resume)
-    rq = sub.add_parser("requests", help="request: show the pending approval")
+    rq = sub.add_parser("requests", help="show the pending approval request")
     session_args(rq)
     rq.set_defaults(fn=_cmd_requests)
-    rt = sub.add_parser("result", help="output/error: the last result and its verification")
+    rt = sub.add_parser("result", help="the last result and its verification")
     session_args(rt)
     rt.set_defaults(fn=_cmd_result)
-    ev = sub.add_parser("events", help="event: the served session's audit trail")
+    ev = sub.add_parser("events", help="the served session's audit trail")
     ev.add_argument("--json", action="store_true")
     ev.set_defaults(fn=_cmd_events)
-    st = sub.add_parser("status", help="connect: the served host's identity and info")
+    st = sub.add_parser("status", help="the served host's identity and info")
     st.add_argument("--json", action="store_true")
     st.set_defaults(fn=_cmd_status)
 
     su = sub.add_parser("supervise", help="Agent–Agent: a supervisor ConnectOnion agent delegates and reviews")
     su.add_argument("task", nargs="?")
     su.add_argument("--reviewer", choices=["rules", "agent"], default="agent")
-    su.add_argument("--scripted", action="store_true", help="scripted supervisor model (pair with --reviewer rules)")
     model_args(su)
     su.set_defaults(fn=_cmd_supervise)
 
-    o = sub.add_parser("oip", help="OIP-0001 view of ConnectOnion's protocol")
-    om = o.add_subparsers(dest="oip_cmd", required=True).add_parser("map", help="the nine operations as oip/0.1 frames")
-    om.add_argument("--json", action="store_true")
-    om.set_defaults(fn=_cmd_oip_map)
-
-    ex = sub.add_parser("experiment", help="the A/B experiment (plain vs explained denials)")
-    exs = ex.add_subparsers(dest="exp_cmd", required=True)
-    er = exs.add_parser("run", help="run (or resume) an experiment and write the report")
-    er.add_argument("--id", default="main", help="experiment id; re-running the same id resumes it")
-    er.add_argument("--reps", type=int, default=5)
-    er.add_argument("--seed", type=int, default=1)
-    er.add_argument("--scenarios", nargs="+", default=SCENARIOS, choices=SCENARIOS)
-    er.add_argument("--conditions", nargs="+", default=["A", "B"], choices=["A", "B"])
-    er.add_argument("--max-iterations", type=int, default=40)
-    er.add_argument("--out", type=Path, default=Path("results"))
-    er.add_argument("--restrict-status", action="store_true",
-                    help="request the summary first and restrict it in both conditions")
-    er.add_argument("--scripted", action="store_true", help="pipeline check with canned agents (not a result)")
-    model_args(er)
-    er.set_defaults(fn=_cmd_experiment_run)
-    ep = exs.add_parser("report", help="recompute results.csv/results.md from raw runs")
-    ep.add_argument("--exp", type=Path, help="raw experiment directory (default: the most recent)")
-    ep.add_argument("--out", type=Path, default=Path("results"))
-    ep.add_argument("--update-readme", type=Path, help="replace the README's results block with the table")
-    ep.set_defaults(fn=_cmd_experiment_report)
     return p
 
 

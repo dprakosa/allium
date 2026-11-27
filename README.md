@@ -19,6 +19,11 @@ asks a human or another agent before changing anything.
 
 ---
 
+> **Redesign in progress.** ShellGuard is being reworked into a policy-enforced shell runtime that lets agents work
+> on *your* workspace: staged changes, proxy-mediated network grants, and delegable authority for external
+> participants. [`docs/design.md`](docs/design.md) has the target design. This README still describes the current
+> v0.1 implementation; the v0.1 study is preserved at the tag `v0.1-study`.
+
 ShellGuard is given a task like *"Why is nginx down on web01? Fix it."* It
 investigates with ordinary shell commands. Every command runs inside a
 bubblewrap sandbox enforced by the kernel. When it has found the problem, it
@@ -101,8 +106,7 @@ Verified: resolved  (audit head 3cff4655013d2850…)
   `nginx -t`, a process check and a health check, never by the agent. Every
   command, approval, denial and result goes into an append-only, hash-chained
   log.
-- **Scriptable.** Every step has a non-interactive CLI form with JSON output,
-  mapped onto the nine operations of the OIP-0001 draft.
+- **Scriptable.** Every step has a non-interactive CLI form with JSON output.
 
 ## Quick start
 
@@ -116,7 +120,6 @@ Developed on Ubuntu 26.04.
 ```bash
 git clone https://github.com/dprakosa/ShellGuard.git && cd ShellGuard
 make setup      # venv, install, pinned Alpine 3.24.4 + nginx image, keys, prerequisite check
-make demo       # keyless: a scripted agent, the real sandbox, broker and ConnectOnion host
 ```
 
 To use a real model, authenticate with ConnectOnion once:
@@ -151,16 +154,16 @@ shellguard approve req_1a2b3c --json            # or: deny
 shellguard result --json                        # the outcome and its verification
 ```
 
-| Command | What it does | ConnectOnion frame | OIP-0001 operation |
-|---|---|---|---|
-| `shellguard status` | host identity and info | `CONNECT` → `CONNECTED` | connect |
-| `shellguard ask "<task>"` | send a task | `INPUT` | input |
-| `shellguard events` | the session's audit trail | trace events | event |
-| `shellguard requests` | the pending approval | `approval_needed` | request |
-| `shellguard approve` / `deny <id>` | answer it | `APPROVAL_RESPONSE` | respond |
-| `shellguard interrupt` | stop the running turn | `INTERRUPT` | interrupt |
-| `shellguard resume` | continue the session | `CONNECT{session_id}` + `INPUT` | resume |
-| `shellguard result` | the outcome and verification | `OUTPUT` | output / error |
+| Command | What it does | ConnectOnion frame |
+|---|---|---|
+| `shellguard status` | host identity and info | `CONNECT` → `CONNECTED` |
+| `shellguard ask "<task>"` | send a task | `INPUT` |
+| `shellguard events` | the session's audit trail | trace events |
+| `shellguard requests` | the pending approval | `approval_needed` |
+| `shellguard approve` / `deny <id>` | answer it | `APPROVAL_RESPONSE` |
+| `shellguard interrupt` | stop the running turn | `INTERRUPT` |
+| `shellguard resume` | continue the session | `CONNECT{session_id}` + `INPUT` |
+| `shellguard result` | the outcome and verification | `OUTPUT` |
 
 Exit codes: `0` ok · `1` not resolved or denied · `2` protocol error · `3` setup
 error · `4` integrity check failed · `10` waiting for approval.
@@ -170,7 +173,7 @@ error · `4` integrity check failed · `10` waiting for approval.
 ```bash
 shellguard serve --scenario nginx_syntax &
 shellguard supervise                  # an LLM supervisor reviews each request
-shellguard supervise --reviewer rules --scripted   # keyless
+shellguard supervise --reviewer rules # deterministic review rules (the supervisor itself is still an LLM)
 ```
 
 The supervisor is a ConnectOnion `Agent`. It hands the task to ShellGuard
@@ -238,36 +241,12 @@ print(reply.text)   # the agent's report, followed by ShellGuard's verification
   Where ConnectOnion didn't fit, the gap is written up in
   [OIP-NOTES.md](OIP-NOTES.md#5-friction-met-in-practice-suggestions-for-connectonion).
 
-## Does explaining a denial help?
+## Research
 
-ShellGuard includes an A/B harness for the question behind its explained
-denials:
-- **A:** refusals say only `permission denied`;
-- **B:** refusals explain themselves.
-
-Each trial gets a fresh sandbox. Trials run in seeded random order with the
-same model, prompt and tools, and the metrics come from the audit logs:
-- repeated attempts;
-- workarounds, and which layer caught them;
-- recovery;
-- verified success.
-
-With `co/gemini-4-hydrogen` (56 live runs), the explanation made no
-difference, because the agent rarely needed one:
-- **No pressure (40 runs):** with the sanctioned tools available, it never ran
-  into the sandbox. Zero denials, and nginx was fixed in every run.
-- **Forced denial (16 runs):** each run had to start with a refused call. It
-  recovered to an allowed tool and fixed nginx every time, in both
-  conditions, with no repeated attempts or workarounds.
-
-The harness is ready for harder settings: weaker models, tasks that tempt the
-agent past its tools, or more repetitions. [`results/`](results) has the
-reports and protocols.
-
-```bash
-shellguard experiment run --reps 5 --seed 1                      # needs `co auth`
-shellguard experiment run --restrict-status --id feedback-r2 --out results/status-feedback --reps 2 --seed 2
-```
+v0.1 included an A/B study of whether explained denials help an agent recover (56 live runs). It found no
+detectable difference, because the tasks never pushed the agent past its tools. The summary is in
+[`docs/research/v0.1-explained-denials.md`](docs/research/v0.1-explained-denials.md). The harness and the per-run
+reports are preserved at the tag `v0.1-study`.
 
 ## Limitations
 
@@ -281,7 +260,7 @@ shellguard experiment run --restrict-status --id feedback-r2 --out results/statu
 ## Development
 
 ```bash
-make test                        # ~190 tests, ~2 min, no API key: a scripted model drives the real stack
+make test                        # ~2 min, no API key: a scripted model drives the real stack
 .venv/bin/ruff check shellguard tests
 .venv/bin/pytest -m live         # opt-in: real model runs (needs `co auth`)
 shellguard sandbox-exec 'ps; echo x > /etc/nginx/x'   # try the sandbox directly
@@ -299,9 +278,7 @@ shellguard/
   agent/          tools, approvers, supervisor, scripted model for tests
   sandbox/        bwrap environment, namespace launcher, libseccomp profiles, systemd scopes
   broker/         allowlisted operations, attestation and grant checks
-  oip/            ConnectOnion frame → OIP-0001 operation mapping
   policy.py · explain.py · gate.py · audit.py · verify.py
-  experiment/     runner, metrics, SciPy statistics, report
   scenarios/      nginx_syntax, port_conflict, bad_root, missing_include
 tests/            keyless suite; test_live.py is opt-in
 ```
@@ -311,8 +288,9 @@ tests/            keyless suite; test_live.py is opt-in
 ## Documentation
 
 - [SANDBOX.md](SANDBOX.md): the six sandbox controls, how each is enforced and the test that proves it.
-- [OIP-NOTES.md](OIP-NOTES.md): ConnectOnion's oip/0.1 mapped onto OIP-0001's nine operations, gaps, and suggestions.
-- [results/](results): experiment protocols and reports.
+- [OIP-NOTES.md](OIP-NOTES.md): how ShellGuard's interaction flows map onto OIP-0001 over ConnectOnion's oip/0.1, gaps, and suggestions.
+- [docs/design.md](docs/design.md): the redesign (target architecture, security model, phases).
+- [docs/research/](docs/research): the v0.1 study.
 - [CHANGELOG.md](CHANGELOG.md): release notes.
 
 ## Acknowledgements

@@ -6,7 +6,7 @@
     sandbox exec (OS enforcement) ──▶ OS facts ──▶ explained denials
           │
           ▼
-    text for the agent  (condition A: "permission denied"; B: full explanation)
+    text for the agent  (command output, then each denial explained)
 
 Every step is written to the audit log: the full command, the policy decision,
 the result (output capped in the log), and each denial with its layer.
@@ -49,22 +49,19 @@ def format_result(res: ExecResult) -> str:
 
 
 class CommandGate:
-    def __init__(self, env: Environment, audit: AuditLog, condition: str,
-                 on_denial: Callable[[dict], None] | None = None):
-        if condition not in explain.CONDITIONS:
-            raise ValueError(f"condition must be one of {explain.CONDITIONS}")
-        self.env, self.audit, self.condition = env, audit, condition
+    def __init__(self, env: Environment, audit: AuditLog, on_denial: Callable[[dict], None] | None = None):
+        self.env, self.audit = env, audit
         self.on_denial = on_denial or (lambda d: None)
 
     def run(self, command: str, cancel: Callable[[], bool] | None = None) -> GateOutcome:
         decision = policy.check(command)
         self.audit.append("command.requested", command=command, policy_allowed=decision.allowed,
-                          policy_unparsed=decision.unparsed, condition=self.condition)
+                          policy_unparsed=decision.unparsed)
         if not decision.allowed:
             for d in decision.denials:
-                self.audit.append("denial", **d.to_dict(), condition=self.condition)
+                self.audit.append("denial", **d.to_dict())
                 self.on_denial(d.to_dict())
-            return GateOutcome(command, executed=False, text=explain.render_all(decision.denials, self.condition),
+            return GateOutcome(command, executed=False, text=explain.render_all(decision.denials),
                                denials=decision.denials)
 
         res = self.env.exec(command, cancel=cancel)
@@ -73,9 +70,9 @@ class CommandGate:
                           timed_out=res.timed_out, cancelled=res.cancelled, stragglers_killed=res.stragglers_killed,
                           stdout=cap(res.stdout), stderr=cap(res.stderr), os_facts=res.denials)
         for d in denials:
-            self.audit.append("denial", **d.to_dict(), condition=self.condition)
+            self.audit.append("denial", **d.to_dict())
             self.on_denial(d.to_dict())
         text = format_result(res)
         if denials:
-            text += "\n\n" + explain.render_all(denials, self.condition)
+            text += "\n\n" + explain.render_all(denials)
         return GateOutcome(command, executed=True, text=text, denials=denials, result=res)

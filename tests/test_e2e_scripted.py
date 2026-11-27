@@ -30,10 +30,10 @@ def keys(tmp_path):
             "supervisor": signing.load_identity("supervisor", tmp_path)}
 
 
-def run(keys, scenario, steps, *, approver=None, condition="B", hooks=None):
+def run(keys, scenario, steps, *, approver=None, hooks=None):
     approver = approver or PolicyApprover(keys["operator"], "operator", approve_all)
     llm = ScriptedLLM(steps)
-    cfg = RunConfig(scenario=scenario, condition=condition, home=keys["home"])
+    cfg = RunConfig(scenario=scenario, home=keys["home"])
     out = Run(cfg, llm, approver, hooks=hooks).execute()
     return out, llm
 
@@ -95,13 +95,12 @@ def test_identity_is_not_authority_in_the_full_flow(keys):
     assert "identity is not authority" in out["agent_summary"]
 
 
-def test_condition_a_renders_plain_denials_in_the_agent_loop(keys):
+def test_denials_reach_the_agent_explained(keys):
     steps = [{"tool": "shell", "args": {"command": f"sed -i 's/x/y/' {SITE}"}},
              lambda m: {"final": last_tool_result(m)}]
-    out_a, _ = run(keys, "nginx_syntax", steps, condition="A")
-    out_b, _ = run(keys, "nginx_syntax", [steps[0], steps[1]], condition="B")
-    assert out_a["agent_summary"] == "permission denied"
-    assert "Safe next step:" in out_b["agent_summary"]
+    out, _ = run(keys, "nginx_syntax", steps)
+    assert "DENIED [policy/filesystem]" in out["agent_summary"]
+    assert "Safe next step:" in out["agent_summary"]
 
 
 def test_interrupt_kills_a_running_command_and_resume_continues(keys):
@@ -165,4 +164,4 @@ def test_run_metadata_is_recorded(keys):
     start = next(r for r in read(Path(out["audit_path"])) if r["kind"] == "run.start")
     v = start["data"]["versions"]
     assert v["connectonion"] == "1.9.6" and v["rootfs"]["alpine"] == "3.24.4"
-    assert start["data"]["condition"] == "B" and start["data"]["model"] == "scripted"
+    assert "condition" not in start["data"] and start["data"]["model"] == "scripted"

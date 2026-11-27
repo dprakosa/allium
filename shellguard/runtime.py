@@ -11,7 +11,7 @@ It is used two ways:
 * ``shellguard.hosting.serve``: the agent is served with ConnectOnion's
   ``host()``; people and other agents reach it with ``connectonion.connect()``.
 * ``Run`` (this module): in-process, with no network. This is what the
-  experiment and the keyless tests use. Approvals still travel as ConnectOnion
+  keyless tests use. Approvals still travel as ConnectOnion
   ``approval_needed`` events on the agent's IO (``WebSocketIO``), answered by an
   approver callback, exactly as a hosted client would answer them.
 
@@ -111,12 +111,10 @@ class ShellGuardAgent(Agent):
 @dataclass
 class WorkbenchConfig:
     scenario: str
-    condition: str = "B"
     max_iterations: int = 40
     home: Path | None = None
     runs_dir: Path | None = None
     model_label: str = ""
-    restrict_status: bool = False
     via: str = "in-process"            # how approvals reach the agent (recorded in each attestation)
     verify_each_turn: bool = False     # hosted: append verification to every OUTPUT
 
@@ -137,16 +135,16 @@ class Workbench:
             self.run_dir = (cfg.runs_dir or self.home / "runs") / self.env.run_id
             self.run_dir.mkdir(parents=True, exist_ok=True)
             self.audit = AuditLog(self.run_dir / "audit.jsonl", actor="session")
-            self.audit.append("run.start", run_id=self.env.run_id, scenario=cfg.scenario, condition=cfg.condition,
+            self.audit.append("run.start", run_id=self.env.run_id, scenario=cfg.scenario,
                               model=cfg.model_label or getattr(self.llm, "model", "?"), via=cfg.via,
                               versions={"shellguard": __version__, "connectonion": metadata.version("connectonion"),
                                         "git": _git_sha(), "source_sha256": source_digest(),
                                         "rootfs": rootfs.manifest()})
             approvers = signing.approvers_path(self.home)
             broker = BrokerProcess(self.env, approvers, self.run_dir / "audit.jsonl")
-            gate = CommandGate(self.env, self.audit, cfg.condition, on_denial=self.on_denial)
+            gate = CommandGate(self.env, self.audit, on_denial=self.on_denial)
             ctx = ToolContext(env=self.env, gate=gate, broker=broker.client, audit=self.audit,
-                              condition=cfg.condition, on_denial=self.on_denial, restrict_status=cfg.restrict_status,
+                              on_denial=self.on_denial,
                               attester=signing.load_identity("host", self.home), via=cfg.via)
             self.agent = ShellGuardAgent("shellguard", llm=self.llm, tools=build_tools(ctx),
                                          system_prompt=SYSTEM_PROMPT, max_iterations=cfg.max_iterations,
@@ -186,7 +184,7 @@ class UI:
 
 @dataclass
 class Hooks:
-    """Programmatic control for tests and the experiment runner."""
+    """Programmatic control for tests."""
     interrupt_when: Callable[[dict], bool] | None = None   # called for every event
     resume: Callable[[], bool] | None = None
 
@@ -194,13 +192,11 @@ class Hooks:
 @dataclass
 class RunConfig:
     scenario: str
-    condition: str = "B"
     task: str | None = None
     max_iterations: int = 40
     home: Path | None = None
     runs_dir: Path | None = None
     model_label: str = ""
-    restrict_status: bool = False
 
 
 class Run:
@@ -243,9 +239,9 @@ class Run:
     def execute(self) -> dict:
         cfg = self.cfg
         started = time.time()
-        wb = Workbench(WorkbenchConfig(scenario=cfg.scenario, condition=cfg.condition,
+        wb = Workbench(WorkbenchConfig(scenario=cfg.scenario,
                                        max_iterations=cfg.max_iterations, home=cfg.home, runs_dir=cfg.runs_dir,
-                                       model_label=cfg.model_label, restrict_status=cfg.restrict_status,
+                                       model_label=cfg.model_label,
                                        via="in-process"), self.llm, on_denial=self.ui.denial)
         self.workbench = wb
         wb.open()
@@ -277,7 +273,7 @@ class Run:
                 status = "interrupted"
             else:
                 status = "unresolved"
-            outcome = {"run_id": wb.env.run_id, "scenario": cfg.scenario, "condition": cfg.condition, "task": task,
+            outcome = {"run_id": wb.env.run_id, "scenario": cfg.scenario, "task": task,
                        "audit_path": str(wb.run_dir / "audit.jsonl"), "status": status, "agent_summary": summary,
                        "error": error, "turns": turns, "verification": verification,
                        "duration": round(time.time() - started, 2)}

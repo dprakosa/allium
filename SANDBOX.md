@@ -279,13 +279,8 @@ All three layers produce the same `Denial` record (`shellguard/explain.py`):
 `evidence`. The three layers are policy (`shellguard/policy.py`), the OS (the
 facts above) and the broker.
 
-The experiment changes only the rendering:
-* condition A shows `permission denied`;
-* condition B shows the full record.
-
-The raw command output, including the kernel's own errno text such as
-"Read-only file system", is shown in both conditions, because any real
-sandbox shows it.
+The agent sees the raw command output, including the kernel's own errno text
+such as "Read-only file system", followed by the rendered record.
 
 **The policy layer is advisory and intentionally incomplete.** It parses the
 command string with bashlex, reusing ConnectOnion's

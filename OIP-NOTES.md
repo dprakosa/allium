@@ -14,7 +14,7 @@ ConnectOnion's `oip/0.1`.
 
 Two of the proposal's acceptance criteria are addressed directly:
 * "ConnectOnion's current messages are mapped to the proposed lifecycle"
-  (section 2; `shellguard/oip/mapping.py`; `shellguard oip map`);
+  (section 2);
 * "at least one Human–Agent and one Agent–Agent flow are demonstrated"
   (section 3; `tests/test_hosted.py`).
 
@@ -53,9 +53,8 @@ Sources:
 ## 2. ConnectOnion `oip/0.1` → OIP-0001
 
 The dispatcher is `network/host/ws_router/session.py:219-912`; client frames
-are built in `network/connect.py`. `shellguard/oip/mapping.py` classifies
-frames this way, and `tests/test_oip_mapping.py` checks one frame per
-operation.
+are built in `network/connect.py`. (A frame classifier and its tests existed in
+v0.1, preserved at the tag `v0.1-study`.)
 
 | OIP-0001 | `oip/0.1` | What does not carry over |
 |---|---|---|

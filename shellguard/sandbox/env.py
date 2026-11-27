@@ -514,7 +514,7 @@ def cleanup_stale() -> list[str]:
     """Remove what crashed runs left behind: their units and run directories.
 
     Only runs whose owning process is gone are touched; a live run (another
-    session, an experiment in progress) is never stopped."""
+    session, a test run in progress) is never stopped."""
     removed = []
     rd = config.runtime_dir()
     stale: set[str] = set()

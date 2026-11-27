@@ -5,7 +5,7 @@ attempts to do privileged things, with an explanation. It is deliberately
 **not** the wall. A command string does not say what the command will do
 (``sh -c '...'`` bodies, ``awk``/``busybox`` applets, variables, scripts
 written to /tmp...). Whatever slips past here is stopped by the OS layer
-(read-only mounts, seccomp, cgroups, no network), and the experiment records
+(read-only mounts, seccomp, cgroups, no network), and the audit log records
 which layer caught each attempt.
 
 Parsing reuses ConnectOnion's ``tool_approval.bash_parser._extract_subcommands``

@@ -29,7 +29,7 @@ def deny(reason: str) -> dict:
 
 
 class PolicyApprover:
-    """A deterministic decision function (tests, the experiment)."""
+    """A deterministic decision function (tests)."""
 
     def __init__(self, ident: dict, label: str, decide: Callable[[dict], tuple[bool, str]]):
         self.ident, self.label, self.decide = ident, label, decide

@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+ShellGuard is being redesigned as a policy-enforced shell runtime for agents working on the user's
+own workspace; see `docs/design.md`. The v0.1 study is preserved at the tag `v0.1-study`.
+
+### Removed
+
+- The explained-denials experiment: `shellguard experiment`, `shellguard/experiment/`, the A/B
+  `--condition` switch, `--restrict-status`, the published `results/` (summarised in
+  `docs/research/v0.1-explained-denials.md`), and the SciPy dependency.
+- The canned keyless agent (`--scripted`, `shellguard/agent/scripts.py`) and `make demo`.
+- The OIP frame classifier (`shellguard oip map`, `shellguard/oip/`). JSON output from the
+  served-session commands now labels results with `kind` instead of `oip_op`.
+
 ## [0.1.0] - 2026-11-27
 
 First release.

@@ -74,7 +74,7 @@ def serve(cfg: WorkbenchConfig, llm, *, port: int, relay: bool = False) -> None:
     try:
         served_dir(home).mkdir(parents=True, exist_ok=True)
         meta = {"address": host_ident["address"], "port": port, "relay": relay, "pid": os.getpid(),
-                "run_id": wb.env.run_id, "scenario": cfg.scenario, "condition": cfg.condition,
+                "run_id": wb.env.run_id, "scenario": cfg.scenario,
                 "audit": str(wb.run_dir / "audit.jsonl")}
         meta_path.write_text(json.dumps(meta, indent=2) + "\n")
         latest.write_text(json.dumps(meta, indent=2) + "\n")

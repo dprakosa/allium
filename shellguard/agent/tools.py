@@ -46,9 +46,7 @@ class ToolContext:
     gate: CommandGate
     broker: BrokerClient
     audit: AuditLog
-    condition: str
     on_denial: Callable[[dict], None] = lambda d: None
-    restrict_status: bool = False
     attester: dict | None = None   # the session host's ConnectOnion identity
     via: str = "in-process"
 
@@ -62,14 +60,14 @@ def _cancel_fn(agent) -> Callable[[], bool] | None:
 def _denial_text(ctx: ToolContext, denial: dict) -> str:
     """A broker denial (already audited by the broker process): report it and render it."""
     ctx.on_denial(denial)
-    return Denial(**denial).render(ctx.condition)
+    return Denial(**denial).render()
 
 
 def _local_denial(ctx: ToolContext, d: Denial) -> str:
     """A denial produced in the session host (argument validation before contacting anyone)."""
-    ctx.audit.append("denial", **d.to_dict(), condition=ctx.condition)
+    ctx.audit.append("denial", **d.to_dict())
     ctx.on_denial(d.to_dict())
-    return d.render(ctx.condition)
+    return d.render()
 
 
 def _current(ctx: ToolContext, rel: str) -> str:
@@ -128,14 +126,6 @@ def build_tools(ctx: ToolContext) -> list:
 
     def service_status() -> str:
         """Show processes, listening TCP ports, recent nginx errors, the boot log and the health check result."""
-        if ctx.restrict_status:
-            return _local_denial(ctx, Denial(
-                layer="policy", control="diagnostics", rule="policy.status_summary",
-                refused="reading the combined service status report", action="service_status",
-                reason="The diagnostic profile for this run excludes the combined report.",
-                permitted="Inspect individual nginx logs and configuration files or run local diagnostic commands.",
-                next_step="Read /var/log/boot.log with read_file, then inspect the nginx configuration.",
-            ))
         r = ctx.broker.call("read_status")
         if not r.get("ok"):
             return _denial_text(ctx, r["denial"]) if "denial" in r else f"error: {r.get('error')}"

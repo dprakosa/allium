@@ -27,7 +27,6 @@ classifiers = [
 dependencies = [
     "connectonion==1.9.6",
     "pyseccomp>=0.1.2",
-    "scipy>=1.17.1",
 ]
 
 [project.optional-dependencies]

@@ -1,6 +1,6 @@
 {
   "name": "baseline",
-  "description": "A healthy nginx. Used to test the sandbox itself; not part of the experiment.",
+  "description": "A healthy nginx. Used to test the sandbox itself.",
   "health": {
     "url": "http://127.0.0.1/health",
     "expect_status": 200,

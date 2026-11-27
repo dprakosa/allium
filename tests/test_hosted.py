@@ -118,21 +118,21 @@ def test_cli_forms_non_interactive(serve):
         "path": SITE, "content": (SCEN / "bad_root" / "nginx" / "http.d" / "site.conf").read_text()
         .replace("/srv/ww;", "/srv/www;"), "rationale": "typo"}}, {"final": "fixed the root"}])
     st = s.cli("status", "--json")
-    assert st.returncode == 0 and json.loads(st.stdout)["oip_op"] == "connect"
+    assert st.returncode == 0 and json.loads(st.stdout)["kind"] == "status"
     ask = s.cli("ask", "web01's health check fails. Fix it.", "--json")
     assert ask.returncode == 10, ask.stderr
     pending = json.loads(ask.stdout)
-    assert pending["oip_op"] == "request" and pending["frame"]["tool"] == "apply_config"
+    assert pending["kind"] == "request" and pending["frame"]["tool"] == "apply_config"
     rq = json.loads(s.cli("requests", "--json").stdout)
     assert rq[0]["frame"]["id"] == pending["frame"]["id"]
     ap = s.cli("approve", pending["frame"]["id"], "--json")
     assert ap.returncode == 0, ap.stdout + ap.stderr
     out = json.loads(ap.stdout)
-    assert out["oip_op"] == "output" and out["verification"]["passed"]
+    assert out["kind"] == "output" and out["verification"]["passed"]
     res = s.cli("result", "--json")
     assert res.returncode == 0 and json.loads(res.stdout)["verification"]["passed"]
     ev = [json.loads(line) for line in s.cli("events", "--json").stdout.splitlines()]
-    assert {e["kind"] for e in ev} >= {"agent.tool_call", "approval.requested", "approval.responded", "verification"}
+    assert {e["event"] for e in ev} >= {"agent.tool_call", "approval.requested", "approval.responded", "verification"}
     assert s.cli("log", "--verify").returncode == 0
 
 
