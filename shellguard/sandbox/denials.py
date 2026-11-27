@@ -6,6 +6,15 @@ values and kills processes. We recover denials from host-side syscall observatio
 * **Kernel counters (authoritative):** cgroup ``memory.events`` ``oom_kill``
   and ``pids.events`` ``max`` deltas for the command's own scope, SIGXCPU
   from RLIMIT_CPU, and our own wall-clock timeout.
+* **Kernel syscall results (authoritative, host-side strace):** only the
+  errors this sandbox itself produces are reported: EROFS (read-only mounts),
+  EPERM from a syscall the agent's seccomp filter blocks (signals, mount,
+  namespaces, ptrace, …), ENETUNREACH/EHOSTUNREACH (no network), EFBIG,
+  EMFILE and ENOSPC (rlimits and tmpfs caps). EACCES is ordinary file
+  permission checking, not one of the six controls, and EPERM from any other
+  syscall is not a sandbox wall either, so neither is reported. (An earlier
+  version counted them, and a ``find /`` that hit one unreadable entry was
+  reported to the agent as a sandbox denial.)
 * **errno text on stderr (heuristic):** e.g. ``Read-only file system`` is
   EROFS from the read-only bind mounts, ``Operation not permitted`` on a
   signal-sending command is EPERM from the seccomp filter. A command can
@@ -22,7 +31,7 @@ import re
 import threading
 import signal
 
-from .seccomp import SIGNAL_DENY
+from .seccomp import PROFILES, SIGNAL_DENY
 from .result import ExecResult
 
 SIGNAL_CMD = re.compile(r"(^|[\s;|&(`])(kill|pkill|killall|nginx\s+-s)\b")
@@ -61,7 +70,6 @@ def _first_line(text: str, rx: re.Pattern) -> str:
 TRACE_RESULT = re.compile(rb"^(\d+)\s+(\w+)\(.*\)\s+= -1 (\w+)\b")
 KERNEL_ERRORS = {
     "EROFS": ("filesystem", "write to a read-only path"),
-    "EACCES": ("filesystem", "access to a protected path"),
     "EPERM": ("unknown", "an operation the sandbox does not permit"),
     "ENETUNREACH": ("network", "network access outside the environment"),
     "EHOSTUNREACH": ("network", "network access outside the environment"),
@@ -69,6 +77,11 @@ KERNEL_ERRORS = {
     "EFBIG": ("compute", "writing a file larger than the size limit"),
     "ENOSPC": ("compute", "writing past the available storage limit"),
 }
+
+
+# Syscalls for which EPERM means "the agent's seccomp filter refused it".
+# clone returns EPERM only for namespace-creating flags (the filter's rule).
+SECCOMP_EPERM = frozenset(PROFILES["agent"]) | {"clone"}
 
 
 class SyscallObserver(threading.Thread):
@@ -94,6 +107,8 @@ class SyscallObserver(threading.Thread):
                         self.ready = True
                     continue
                 name, error = name.decode(), error.decode()
+                if error == "EPERM" and name not in SECCOMP_EPERM:
+                    continue  # EPERM from a syscall our filter does not block: not a sandbox wall
                 if error in KERNEL_ERRORS:
                     key = (name, error)
                     self.counts[key] = self.counts.get(key, 0) + 1
@@ -151,7 +166,5 @@ def classify(res: ExecResult) -> list[dict]:
         elif "filesystem" not in seen:
             facts.append({"layer": "os", "control": "unknown", "refused": "an operation the sandbox does not permit",
                           "basis": "stderr (EPERM)", "evidence": line})
-    elif EACCES.search(err) and "filesystem" not in seen:
-        facts.append({"layer": "os", "control": "filesystem", "refused": "access to a protected path",
-                      "basis": "stderr (EACCES)", "evidence": _first_line(err, EACCES)})
+    # "Permission denied" (EACCES) on stderr is ordinary file permissions, not a sandbox control: not reported.
     return facts

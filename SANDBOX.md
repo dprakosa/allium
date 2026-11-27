@@ -317,11 +317,17 @@ does not apply to it; it drops capabilities itself.
   blocked, the agent also cannot signal its *own* processes. For example,
   busybox `timeout` cannot kill its child; the host-side wall-clock limit
   covers that case.
-* **Denial attribution.** EPERM, EACCES, EROFS and supported network and
-  resource errors are visible even when a program discards stderr. Some
-  errors also occur during ordinary feature detection. Resolver diagnostics
-  supplement the syscall results. An absent file ordinarily yields ENOENT,
-  which by itself provides no evidence of a sandbox refusal.
+* **Denial attribution.** The host-side tracer reports only errors this
+  sandbox itself produces: EROFS; EPERM from a syscall the agent's seccomp
+  filter blocks; ENETUNREACH/EHOSTUNREACH; EFBIG, EMFILE and ENOSPC. They are
+  visible even when a program discards stderr. EACCES (ordinary file
+  permissions) and EPERM from unfiltered syscalls are not reported. An
+  earlier version counted them, and in a live run a `find /` that met one
+  unreadable entry was shown to the agent as a sandbox denial. DNS failures
+  produce no syscall-level refusal, so they are still recognised from
+  resolver error text. A program can still meet a real wall during harmless
+  feature detection (for example, probing a read-only path), and that is
+  reported as a denial.
 * **apk versions not pinned.** The Alpine tarball is pinned by sha256, but
   apk installs the current nginx/curl builds from the v3.24 repo. Versions
   are recorded in `base-rootfs/.shellguard-manifest.json`.

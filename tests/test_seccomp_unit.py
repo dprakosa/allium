@@ -44,3 +44,25 @@ def test_jump_targets_stay_in_bounds():
         for i, (code, jt, jf, _k) in enumerate(ins):
             if code & 0x07 == 0x05:  # BPF_JMP class
                 assert i + 1 + jt < len(ins) and i + 1 + jf < len(ins)
+
+
+def test_tracer_reports_only_errors_the_sandbox_produces():
+    """EACCES from ordinary permissions and EPERM from unfiltered syscalls are not sandbox denials."""
+    import io
+
+    from shellguard.sandbox.denials import SyscallObserver
+
+    stream = io.BytesIO(b"".join([
+        b"launcher 100\n",
+        b"100 close(999) = -1 EBADF (Bad file descriptor)\n",
+        b"101 openat(AT_FDCWD, 0x55, O_RDONLY) = -1 EACCES (Permission denied)\n",   # find / walking
+        b"101 setpriority(0, 0, -5) = -1 EPERM (Operation not permitted)\n",       # not filtered by seccomp
+        b"102 kill(6, SIGHUP) = -1 EPERM (Operation not permitted)\n",             # seccomp wall
+        b"102 openat(AT_FDCWD, 0x56, O_WRONLY) = -1 EROFS (Read-only file system)\n",  # read-only mount
+        b"102 unshare(CLONE_NEWNET) = -1 EPERM (Operation not permitted)\n",       # seccomp wall
+    ]))
+    obs = SyscallObserver(stream)
+    obs.run()
+    facts = {(f["control"], f["evidence"].split(":")[0]) for f in obs.facts()}
+    assert obs.ready
+    assert facts == {("processes", "kill"), ("filesystem", "openat"), ("unknown", "unshare")}

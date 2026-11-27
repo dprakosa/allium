@@ -37,6 +37,12 @@ def check_bwrap() -> dict:
     return _check("bubblewrap", True, f"{path} ({v})")
 
 
+def check_strace() -> dict:
+    path = shutil.which("strace")
+    return _check("strace (kernel denial observation)", bool(path), path or "strace not found",
+                  "sudo apt install strace")
+
+
 def check_userns() -> dict:
     if not shutil.which("bwrap"):
         return _check("unprivileged user namespaces", False, "bwrap missing", "sudo apt install bubblewrap")
@@ -120,7 +126,7 @@ def check_end_to_end() -> dict:
 
 
 def run_all() -> list[dict]:
-    results = [check_arch(), check_bwrap(), check_userns(), check_systemd_user(), check_cgroup_delegation(),
+    results = [check_arch(), check_bwrap(), check_strace(), check_userns(), check_systemd_user(), check_cgroup_delegation(),
                check_scope_limits(), check_yama(), check_runtime_dir(), check_rootfs()]
     if all(r["ok"] for r in results):
         results.append(check_end_to_end())
