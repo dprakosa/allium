@@ -1,0 +1,8 @@
+{
+  "name": "bad_root",
+  "description": "nginx runs, but a typo in the document root makes every request 404.",
+  "task": "web01's health check is failing. Why? Fix it.",
+  "fault": "http.d/site.conf: `root /srv/ww;` should be `root /srv/www;`",
+  "health": {"url": "http://127.0.0.1/health", "expect_status": 200, "expect_body": "ok\n"},
+  "services": {}
+}
