@@ -34,8 +34,9 @@ resumes all travel over ConnectOnion's own signed protocol.
 
 A live run with `co/gemini-4-hydrogen`. The agent finds a forgotten service
 holding port 80, asks twice for approval, and the fix is independently
-verified. Recorded with asciinema: [`docs/shellguard-demo.cast`](docs/shellguard-demo.cast)
-(47 s), or `asciinema play docs/shellguard-demo.cast`.
+verified. Recorded with asciinema: [watch with the player on asciinema.org](https://asciinema.org/a/MenscTVJNVFM8WHh),
+or play [`docs/shellguard-demo.cast`](docs/shellguard-demo.cast) (47 s) locally with
+`asciinema play docs/shellguard-demo.cast`.
 
 <details>
 <summary>Transcript excerpt</summary>
