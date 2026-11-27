@@ -1,4 +1,4 @@
-"""Manage the ShellGuard sandbox."""
+"""Manage the sandbox and its approval keys."""
 
 from __future__ import annotations
 
@@ -39,6 +39,20 @@ def _cmd_cleanup(a) -> int:
     return 0
 
 
+# --------------------------------------------------------------- identities
+def _cmd_keys_init(a) -> int:
+    from . import signing
+
+    policy = signing.init_keys()
+    host = signing.load_identity("host")
+    for addr, grant in policy["approvers"].items():
+        print(f"{grant['label']:<11} {addr}  may approve: {', '.join(grant.get('may_approve', []))}"
+              f"{'  · may control sessions' if grant.get('may_control') else ''}")
+    print(f"host        {host['address']}  (signs OIP messages; not an approver)")
+    print(f"policy: {signing.approvers_path()}")
+    return 0
+
+
 # ------------------------------------------------------------------- parser
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="shellguard", description=__doc__,
@@ -55,6 +69,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     c = sub.add_parser("cleanup", help="stop leftover shellguard slices and delete orphaned run dirs")
     c.set_defaults(fn=_cmd_cleanup)
+
+    k = sub.add_parser("keys", help="approver identities (ConnectOnion address keys)")
+    ksub = k.add_subparsers(dest="keys_cmd", required=True)
+    ksub.add_parser("init", help="create operator, supervisor and host keys and approvers.json").set_defaults(fn=_cmd_keys_init)
 
     return p
 
