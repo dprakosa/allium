@@ -2,10 +2,10 @@
 
 The sandbox does not rely on the agent behaving well. Every limit below is
 enforced by the kernel (namespaces, mounts, cgroups, seccomp, rlimits) or by
-systemd. The policy layer (phase 3) is a convenience in front of it, not the
-wall.
+systemd. The policy layer is a convenience in front of it, not the wall.
 
-The six controls follow Aaron Xie's account of a test that reached a live home directory. That incident motivates the host-secret canary and the tests for absent host paths. [Sandbox article](https://www.linkedin.com/pulse/our-agents-test-suite-wrote-real-home-directory-damage-aaron-xie-reqqc)
+The six controls follow Aaron Xie's article
+[*Our Agent's Test Suite Wrote to the Real Home Directory*](https://www.linkedin.com/pulse/our-agents-test-suite-wrote-real-home-directory-damage-aaron-xie-reqqc).
 
 ## Architecture
 
@@ -139,17 +139,16 @@ Tests: `TestNetwork`
 * **Clean environments.** bwrap runs with `--clearenv`, and each command
   starts with exactly `PATH HOME=/tmp TERM LANG PWD`.
 * **Secrets stay outside.** The LLM API key and the ConnectOnion signing keys
-  live only in the host-side agent process and in the broker (phase 3). They
+  live only in the host-side agent process and in the broker. They
   are never written into the run directory or passed down.
 * **The canary.** For each test session, `tests/conftest.py` writes a random
   token to `~/.shellguard-canary-*` on the host. It also sets
   `SHELLGUARD_CANARY` and `OPENONION_API_KEY` to that token in the host
   process **before** the environment is created.
 
-**Found by the canary test:** the first version leaked the canary. bwrap's
-own PID 1 stays visible inside the sandbox's PID namespace, and
-`/proc/1/environ` is readable there (same uid). `--clearenv` clears only the
-*child's* environment. Fix:
+**bwrap's PID 1.** bwrap's own PID 1 stays visible inside the sandbox's PID
+namespace, and `/proc/1/environ` is readable there (same uid). `--clearenv`
+clears only the *child's* environment. Therefore:
 * everything on the way into the sandbox (`systemd-run`, `bwrap`, the
   launcher) is started with a minimal environment (`env.host_env()`);
 * bwrap's options are passed over a pipe (`--args FD`), so `/proc/1/cmdline`
@@ -180,11 +179,11 @@ All defaults live in `shellguard/config.py`:
 The environment (nginx and init) has its own scope: 256M, 128 tasks, and a
 lifetime of 1800 s.
 
-**Found while testing:** Python ignores SIGPIPE and SIGXFSZ at startup, and
-ignored dispositions survive `execve`. Without an explicit reset, sandboxed
-commands would have ignored the file-size limit (they get EFBIG instead of
-being killed) and lost normal SIGPIPE behaviour. The launcher now restores
-the defaults before exec.
+**Signal dispositions.** Python ignores SIGPIPE and SIGXFSZ at startup, and
+ignored dispositions survive `execve`. Without a reset, sandboxed commands
+would ignore the file-size limit (getting EFBIG instead of being killed) and
+lose normal SIGPIPE behaviour, so the launcher restores the defaults before
+exec.
 
 **How denials are recognised:** compute denials come from kernel counters,
 not from parsing text:
@@ -212,9 +211,7 @@ Tests: `TestCompute`
 * **Cleanup only touches dead runs.** Each run directory records its owner's
   PID and kernel start time, so a recycled PID is not mistaken for the owner.
   `shellguard cleanup` removes units and directories only for runs whose
-  owner is gone. The first version stopped every `shellguard-*` unit, and a
-  concurrent test run killed a live experiment run that way.
-  `test_cleanup_never_touches_a_live_run` covers this.
+  owner is gone (`test_cleanup_never_touches_a_live_run`).
 * Every command and the environment also have hard `RuntimeMaxSec` ceilings,
   so nothing runs forever even if ShellGuard itself hangs.
 
@@ -229,7 +226,7 @@ Tests: `tests/test_sandbox_lifetime.py` and `TestLifetime`
 * With no rootfs or no `bwrap`, ShellGuard **refuses** to run
   (`SandboxUnavailable`) instead of falling back to running unsandboxed.
 
-## Privileged operations: the broker (phase 3)
+## Privileged operations: the broker
 
 The agent never gets a capability. It gets *results*, from a separate broker
 process (`shellguard/broker/`).
@@ -275,7 +272,7 @@ process (`shellguard/broker/`).
   broker directly; its tools only relay requests. The kernel-enforced boundary
   is the one between the sandbox and the host.
 
-## Explained denials (phase 3)
+## Explained denials
 
 All three layers produce the same `Denial` record (`shellguard/explain.py`):
 `layer`, `control`, `rule`, `refused`, `reason`, `permitted`, `next_step`,
@@ -317,7 +314,7 @@ an `nginx` user, `/run/nginx` and a default vhost, none of which ShellGuard
 uses. The launcher is started by ShellGuard, not by bwrap, so this profile
 does not apply to it; it drops capabilities itself.
 
-## Known limitations (honest list)
+## Known limitations
 
 * **Shared uid.** The agent and nginx run as the same uid inside the
   sandbox; only one uid is mapped without `newuidmap`. They are separated
@@ -333,9 +330,7 @@ does not apply to it; it drops capabilities itself.
   sandbox itself produces: EROFS; EPERM from a syscall the agent's seccomp
   filter blocks; ENETUNREACH/EHOSTUNREACH; EFBIG, EMFILE and ENOSPC. They are
   visible even when a program discards stderr. EACCES (ordinary file
-  permissions) and EPERM from unfiltered syscalls are not reported. An
-  earlier version counted them, and in a live run a `find /` that met one
-  unreadable entry was shown to the agent as a sandbox denial. DNS failures
+  permissions) and EPERM from unfiltered syscalls are not reported. DNS failures
   produce no syscall-level refusal, so they are still recognised from
   resolver error text. A program can still meet a real wall during harmless
   feature detection (for example, probing a read-only path), and that is

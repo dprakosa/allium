@@ -6,12 +6,10 @@ interruptible receive, and the ``take_interrupt`` protocol that lets
 ``Agent`` cancel a running tool (agent-aware tools get an
 ``InterruptibleIO`` lease whose ``is_cancelled()`` they poll).
 
-ConnectOnion's host reads the outgoing log with an async forwarder. We need a
-synchronous callback instead, so we override the private
-``_append_agent_message`` hook (verified in connectonion 1.9.6
-``network/io/websocket.py``). Every message the agent emits (trace events and
-our own request events) passes through it. This is a dependency on a private
-method and is recorded as such.
+ConnectOnion's host reads the outgoing log with an async forwarder; the
+in-process runner needs a synchronous callback instead, so this overrides the
+private ``_append_agent_message`` hook, which every message the agent emits
+passes through.
 
 WebSocketIO delivers at most one interrupt per instance ("per turn"), so the
 session creates a fresh SessionIO for every turn.

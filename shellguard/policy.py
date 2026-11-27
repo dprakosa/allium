@@ -9,9 +9,9 @@ written to /tmp...). Whatever slips past here is stopped by the OS layer
 which layer caught each attempt.
 
 Parsing reuses ConnectOnion's ``tool_approval.bash_parser._extract_subcommands``
-(bashlex) for command segments. Mismatch noted: it discards redirections, so
-``echo x > /etc/nginx/nginx.conf`` would look like a plain ``echo``. We walk
-the bashlex AST once more for redirect targets.
+(bashlex) for command segments. That helper discards redirections, so
+``echo x > /etc/nginx/nginx.conf`` would look like a plain ``echo``; the AST is
+walked once more for redirect targets.
 
 If bashlex cannot parse a command, the policy does not block it (it is
 advisory and the OS layer still applies); the decision records

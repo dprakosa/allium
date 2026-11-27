@@ -16,7 +16,7 @@
   ConnectOnion key, and the broker verifies the attestation and the
   approver's grant.
 
-Why not the ``tool_approval`` plugin (mismatch noted): it decides per tool
+Why not the ``tool_approval`` plugin: it decides per tool
 call and hands the tool nothing, while the broker needs approval bound to the
 exact operation and arguments. The event and reply shapes are the same ones
 ``tool_approval`` uses, so every ConnectOnion client can answer them.

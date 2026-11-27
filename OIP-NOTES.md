@@ -26,10 +26,6 @@ Sources:
 * **ConnectOnion:** connectonion **1.9.6** (PyPI) source, cited by file and
   line.
 
-> Where to post this: `protocol.json` lists issue #998 as the discussion link,
-> but #998 ("Make OIP the canonical ConnectOnion protocol…") was closed as
-> not planned on 15 Aug 2026, before OIP-0001 existed.
-
 ---
 
 ## 1. Summary

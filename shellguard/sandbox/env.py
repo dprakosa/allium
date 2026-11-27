@@ -513,10 +513,8 @@ _RUN_UNIT = re.compile(rf"^{re.escape(config.SLICE_PREFIX)}-([0-9]{{8}}T[0-9]{{6
 def cleanup_stale() -> list[str]:
     """Remove what crashed runs left behind: their units and run directories.
 
-    Only runs whose owning process is gone are touched. A run that is still
-    live (another session, an experiment in progress) is never stopped. The
-    first version stopped every shellguard unit, and a concurrent test run
-    killed a live experiment run that way."""
+    Only runs whose owning process is gone are touched; a live run (another
+    session, an experiment in progress) is never stopped."""
     removed = []
     rd = config.runtime_dir()
     stale: set[str] = set()

@@ -19,7 +19,7 @@ The raw command output (including the kernel's own errno text, such as
 real sandbox returns; only the denial block differs.
 
 Tool names in the guidance (``test_config``, ``propose_fix``,
-``service_status``, ``request_service_action``) are the agent's tools (phase 4).
+``service_status``, ``request_service_action``) are the agent's tools.
 """
 
 from __future__ import annotations

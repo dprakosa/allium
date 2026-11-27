@@ -1,19 +1,14 @@
 """Identities and signatures, built on ConnectOnion's ``connectonion.address``.
 
-Reused from ConnectOnion (verified in connectonion 1.9.6 ``address.py``):
-``generate()``, ``save(data, co_dir)``, ``load(co_dir)``, ``sign(data, msg)``,
-``verify(address, msg, sig)``. Addresses are ``0x`` + 64 hex chars (the
-Ed25519 public key); signatures are raw 64 bytes, hex-encoded on the wire.
+Uses ``connectonion.address`` (``generate``, ``save``, ``load``, ``sign``,
+``verify``). Addresses are ``0x`` + 64 hex chars (the Ed25519 public key);
+signatures are hex-encoded on the wire.
 
-PROVISIONAL (OIP-0001 leaves "canonical message encoding and signing rules"
-open): we sign ``canonical(obj without "sig")`` where canonical is JSON with
-sorted keys, ``(",", ":")`` separators and UTF-8 (``ensure_ascii=False``).
-ConnectOnion's own client signs with ``ensure_ascii=True``; its host accepts
-both. Recorded in OIP-NOTES.md.
+Signed objects (approval attestations) are signed over canonical JSON of every
+field except ``sig``: sorted keys, ``(",", ":")`` separators, UTF-8.
 
-Mismatch noted: ``address.load`` returns ``None`` both when the key file is
-missing *and* when PyNaCl is unavailable or the key is corrupt. We turn every
-``None`` into an explicit error.
+``address.load`` returns ``None`` for a missing key, a corrupt key and missing
+PyNaCl alike; every ``None`` here becomes an explicit error.
 """
 
 from __future__ import annotations
@@ -31,7 +26,7 @@ from connectonion import address
 from .audit import canonical
 from .errors import ShellGuardError
 
-APPROVAL_VERSION = "shellguard-approval/0"  # PROVISIONAL
+APPROVAL_VERSION = "shellguard-approval/0"
 
 
 class KeyError_(ShellGuardError):

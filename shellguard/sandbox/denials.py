@@ -12,9 +12,7 @@ values and kills processes. We recover denials from host-side syscall observatio
   namespaces, ptrace, …), ENETUNREACH/EHOSTUNREACH (no network), EFBIG,
   EMFILE and ENOSPC (rlimits and tmpfs caps). EACCES is ordinary file
   permission checking, not one of the six controls, and EPERM from any other
-  syscall is not a sandbox wall either, so neither is reported. (An earlier
-  version counted them, and a ``find /`` that hit one unreadable entry was
-  reported to the agent as a sandbox denial.)
+  syscall is not a sandbox wall either, so neither is reported.
 * **errno text on stderr (heuristic):** e.g. ``Read-only file system`` is
   EROFS from the read-only bind mounts, ``Operation not permitted`` on a
   signal-sending command is EPERM from the seccomp filter. A command can
