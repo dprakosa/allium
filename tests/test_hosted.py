@@ -131,7 +131,7 @@ def test_cli_forms_non_interactive(serve):
     assert out["oip_op"] == "output" and out["verification"]["passed"]
     res = s.cli("result", "--json")
     assert res.returncode == 0 and json.loads(res.stdout)["verification"]["passed"]
-    ev = [json.loads(l) for l in s.cli("events", "--json").stdout.splitlines()]
+    ev = [json.loads(line) for line in s.cli("events", "--json").stdout.splitlines()]
     assert {e["kind"] for e in ev} >= {"agent.tool_call", "approval.requested", "approval.responded", "verification"}
     assert s.cli("log", "--verify").returncode == 0
 

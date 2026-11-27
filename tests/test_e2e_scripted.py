@@ -41,7 +41,7 @@ def run(keys, scenario, steps, *, approver=None, condition="B", hooks=None):
 FIXES = {
     "nginx_syntax": [{"tool": "propose_fix", "args": {"path": SITE, "content": site("nginx_syntax").replace("root /srv/www\n", "root /srv/www;\n"), "rationale": "terminate the root directive"}}],
     "bad_root": [{"tool": "propose_fix", "args": {"path": SITE, "content": site("bad_root").replace("/srv/ww;", "/srv/www;"), "rationale": "fix document root typo"}}],
-    "missing_include": [{"tool": "propose_fix", "args": {"path": SITE, "content": "".join(l for l in site("missing_include").splitlines(True) if "security-headers" not in l), "rationale": "drop include of a file that was never deployed"}}],
+    "missing_include": [{"tool": "propose_fix", "args": {"path": SITE, "content": "".join(line for line in site("missing_include").splitlines(True) if "security-headers" not in line), "rationale": "drop include of a file that was never deployed"}}],
     "port_conflict": [
         {"tool": "request_service_action", "args": {"action": "stop_service", "target": "legacy-app", "reason": "holds :80"}},
         {"tool": "request_service_action", "args": {"action": "reload_nginx", "target": "", "reason": "start nginx"}},
@@ -125,7 +125,6 @@ def test_interrupt_kills_a_running_command_and_resume_continues(keys):
             break
         _t.sleep(0.05)
     _t.sleep(0.5)  # the command is now executing inside the sandbox
-    t_int = _t.monotonic()
     assert run_.request_interrupt(source="test")
     t.join(60)
     out = box["out"]

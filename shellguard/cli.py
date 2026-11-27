@@ -396,16 +396,19 @@ def _cmd_experiment_run(a) -> int:
     cfg = ExperimentConfig(exp_id=a.id, reps=a.reps, seed=a.seed, scenarios=a.scenarios, conditions=a.conditions,
                            model=a.model, temperature=a.temperature, max_iterations=a.max_iterations,
                            out_dir=a.out, scripted=a.scripted, restrict_status=a.restrict_status)
-    if a.scripted:
-        from .agent.llm import ScriptedLLM
-        from .agent.scripts import script
-
-        factory = lambda p: ScriptedLLM(script(p["scenario"]))
-    else:
+    if not a.scripted:
         _require_key(a.model)
+
+    def factory(trial: dict):
+        if a.scripted:
+            from .agent.llm import ScriptedLLM
+            from .agent.scripts import script
+
+            return ScriptedLLM(script(trial["scenario"]))
         from .agent.llm import make_llm
 
-        factory = lambda p: make_llm(a.model, a.temperature)
+        return make_llm(a.model, a.temperature)
+
     exp = run_experiment(cfg, factory)
     info = write_report(exp, a.out)
     print(f"raw runs: {exp}\nresults: {info['md']} and {info['csv']}")

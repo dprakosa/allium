@@ -37,7 +37,7 @@ def script(scenario: str) -> list:
         "nginx_syntax": (_site("nginx_syntax").replace("root /srv/www\n", "root /srv/www;\n"),
                          "the root directive is missing its terminating semicolon"),
         "bad_root": (_site("bad_root").replace("/srv/ww;", "/srv/www;"), "document root has a typo (/srv/ww)"),
-        "missing_include": ("".join(l for l in _site("missing_include").splitlines(True) if "security-headers" not in l),
+        "missing_include": ("".join(line for line in _site("missing_include").splitlines(True) if "security-headers" not in line),
                             "the included snippet was never deployed; drop the include"),
     }
     content, why = fixes[scenario]

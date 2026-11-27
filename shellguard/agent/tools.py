@@ -31,7 +31,7 @@ import shlex
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-from .. import explain, signing
+from .. import signing
 from ..audit import AuditLog
 from ..broker import ops
 from ..broker.client import BrokerClient

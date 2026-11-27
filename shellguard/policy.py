@@ -28,7 +28,6 @@ from __future__ import annotations
 import re
 import shlex
 from dataclasses import dataclass, field
-from typing import Optional
 
 from connectonion.useful_plugins.tool_approval.bash_parser import _extract_subcommands
 

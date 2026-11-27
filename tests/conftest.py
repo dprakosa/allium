@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from shellguard import config
 from shellguard.sandbox import rootfs
 
 

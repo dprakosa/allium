@@ -33,7 +33,7 @@ import threading
 import time
 from pathlib import Path
 
-from .. import config, signing
+from .. import signing
 from ..audit import AuditLog, cap
 from ..sandbox.env import Environment
 from . import ops
