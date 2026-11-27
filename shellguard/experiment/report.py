@@ -206,5 +206,6 @@ def write_report(exp: Path, out_dir: Path, update_readme: Optional[Path] = None)
             raise RuntimeError(f"{update_readme} has no {README_START} … {README_END} markers")
         pre, rest = text.split(README_START, 1)
         _, post = rest.split(README_END, 1)
-        update_readme.write_text(f"{pre}{README_START}\n{md}\n{README_END}{post}")
+        table = md[md.index("| Scenario |"):].split("\n\n", 1)[0]
+        update_readme.write_text(f"{pre}{README_START}\n{table}\n{README_END}{post}")
     return {"rows": len(rows), "csv": str(out_dir / "results.csv"), "md": str(out_dir / "results.md")}
