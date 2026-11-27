@@ -175,6 +175,15 @@ def _read_counters(fds: dict) -> dict[str, dict[str, int]]:
 
 def cmd_exec(a: argparse.Namespace) -> int:
     report_fd = a.report_fd
+    os.set_inheritable(report_fd, False)
+    if a.trace_fd is not None:
+        os.write(a.trace_fd, f"launcher {os.getpid()}\n".encode())
+        os.close(a.trace_fd)
+        # A harmless marker verifies that the host actually observes failures.
+        try:
+            os.close(-1)
+        except OSError:
+            pass
     counters = _open_cgroup_counters()
     before = _read_counters(counters)
     cap_last = _cap_last()
@@ -250,6 +259,7 @@ def main(argv: list[str] | None = None) -> int:
     e = sub.add_parser("exec")
     e.add_argument("--pid", type=int, required=True)
     e.add_argument("--profile", choices=sorted(seccomp.PROFILES), required=True)
+    e.add_argument("--trace-fd", type=int)
     e.add_argument("--report-fd", type=int, required=True)
     e.add_argument("--cpu-seconds", type=int, default=20)
     e.add_argument("--fsize", type=int, default=64 * 1024 * 1024)

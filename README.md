@@ -85,7 +85,7 @@ make demo        # = shellguard investigate --scripted --scenario port_conflict
 
 ## Setup (one command)
 
-Requirements: Linux x86_64, bubblewrap, a systemd user session with cgroup v2
+Requirements: Linux x86_64, Python 3.11+, bubblewrap, strace, a systemd user session with cgroup v2
 (`cpu memory pids` delegated), and `uv`. Checked on Ubuntu 26.04.
 ```
 make setup       # venv + install, pinned Alpine 3.24.4 + nginx rootfs, keys, `shellguard doctor`
@@ -192,10 +192,9 @@ ambiguities met in practice.
 * **Approvals can't use `tool_approval`.** Its reply can't carry a signed,
   argument-bound approval, so ShellGuard has its own request tools.
   `shell_approval` is TTY-only and can't be driven over a protocol.
-* **Some denials are recognised heuristically.** Filesystem and network
-  denials come from errno text on stderr; compute and process-limit denials
-  come from kernel counters. Silent failures like busybox `pkill` are not
-  detected as denials.
+* **Attributing OS errors takes context.** A host-side tracer records kernel
+  errors, including suppressed signal failures. Diagnostic text still helps
+  identify DNS failures where the resolver returns no syscall-level refusal.
 
 ## Limitations
 

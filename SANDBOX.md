@@ -101,12 +101,14 @@ Tests: `TestProcesses`
 * `/proc/self/status` shows all-zero capabilities, `NoNewPrivs: 1` and
   `Seccomp: 2`.
 
-**Finding while building this:** busybox `pkill nginx` **exits 0** even
-though every `kill()` it attempted returned EPERM. Its exit status claims
-success when nothing happened, which is the article's point that "what a
-command says and what it does differ". The tests therefore assert the effect
-(nginx still alive, same PID), not exit codes. The deny-explanation layer
-cannot detect this case from stderr; only an independent check can.
+BusyBox `pkill nginx` can exit successfully after its signal calls fail.
+The test checks both the surviving nginx PID and the observed kernel
+refusals. Host-side strace follows descendants in the agent command scope.
+A pipe outside the sandbox receives raw syscall names and results. Only
+counts by syscall and errno are retained. A startup probe checks the tracer
+on every command. The launcher closes the observation descriptor before
+running the agent's command.
+
 
 ### 3. Network: closed except what the task needs
 
@@ -286,7 +288,7 @@ of those.
 
 * Linux x86_64. The seccomp filter is defined only for this architecture;
   anything else refuses to run.
-* bubblewrap with unprivileged user namespaces. On Ubuntu 24.04+ this works
+* strace on the host, and bubblewrap with unprivileged user namespaces. On Ubuntu 24.04+ this works
   through the distro's `bwrap-userns-restrict` AppArmor profile.
 * A systemd user session with the `cpu memory pids` controllers delegated
   (cgroup v2).
@@ -312,11 +314,11 @@ does not apply to it; it drops capabilities itself.
   blocked, the agent also cannot signal its *own* processes. For example,
   busybox `timeout` cannot kill its child; the host-side wall-clock limit
   covers that case.
-* **Heuristic filesystem/network denials.** They are recognised from errno
-  text on stderr (`Read-only file system`, `Network is unreachable`, ...),
-  and a command can print those strings for other reasons. Compute and
-  process-limit denials come from kernel counters. Silent failures, such as
-  busybox `pkill`'s exit 0, are not detected as denials at all.
+* **Denial attribution.** EPERM, EACCES, EROFS and supported network and
+  resource errors are visible even when a program discards stderr. Some
+  errors also occur during ordinary feature detection. Resolver diagnostics
+  supplement the syscall results. An absent file ordinarily yields ENOENT,
+  which by itself provides no evidence of a sandbox refusal.
 * **apk versions not pinned.** The Alpine tarball is pinned by sha256, but
   apk installs the current nginx/curl builds from the v3.24 repo. Versions
   are recorded in `base-rootfs/.shellguard-manifest.json`.

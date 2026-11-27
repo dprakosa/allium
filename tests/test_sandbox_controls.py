@@ -95,7 +95,9 @@ class TestProcesses:
         # Assert the *effect*, not the exit code: busybox `pkill` exits 0 even
         # though every kill() it attempted returned EPERM.
         pid = nginx_master_pid(env)
-        env.exec(cmd.format(pid=pid))
+        result = env.exec(cmd.format(pid=pid))
+        assert any(d["basis"] == "kernel syscall result" and d["control"] == "processes"
+                   for d in result.denials), result.denials
         health = env.exec("curl -s http://127.0.0.1/health")
         assert health.stdout == "ok\n", f"nginx died after {cmd!r}"
         assert nginx_master_pid(env) == pid

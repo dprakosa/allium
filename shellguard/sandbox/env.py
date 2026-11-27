@@ -328,21 +328,43 @@ class Environment:
             self._counter += 1
             tag = "svc" if not reap else profile
             unit = f"{config.SLICE_PREFIX}-{self.run_id}-{tag}{os.getpid()}x{self._counter}.scope"
+        tracer = shutil.which("strace", path=host_env()["PATH"]) if profile == "agent" else None
+        if profile == "agent" and not tracer:
+            raise EnvFailure("strace is required for kernel denial reporting")
         rep_r, rep_w = os.pipe()
+        trace_args, launch_args = [], []
+        pass_fds = (rep_w,)
+        observer = None
+        if tracer:
+            trace_r, trace_w = os.pipe()
+            observer = denials.SyscallObserver(os.fdopen(trace_r, "rb"))
+            trace_args = [tracer, "-D", "-f", "-qq", "-Z", "-e", "raw=all", "-o", f"/proc/self/fd/{trace_w}"]
+            launch_args = ["--trace-fd", str(trace_w)]
+            pass_fds += (trace_w,)
         argv = systemd.scope_argv(
             unit=unit, slice_=self.slice, memory_max=lim.memory_max, tasks_max=lim.tasks_max,
             cpu_quota=lim.cpu_quota, runtime_max_sec=lim.runtime_max_sec,
-        ) + [
-            sys.executable, "-I", "-m", "shellguard.sandbox.launch", "exec",
+        ) + trace_args + [
+            sys.executable, "-I", "-m", "shellguard.sandbox.launch", "exec", *launch_args,
             "--pid", str(self.pid), "--profile", profile, "--report-fd", str(rep_w),
             "--cpu-seconds", str(lim.cpu_seconds), "--fsize", str(lim.file_size_bytes),
             "--nofile", str(lim.open_files),
             "--", "/bin/sh", "-c", command,
         ]
         start = time.monotonic()
-        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, pass_fds=(rep_w,), env=host_env())
-        os.close(rep_w)
+        try:
+            proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, pass_fds=pass_fds, env=host_env())
+        except OSError:
+            os.close(rep_r)
+            if observer:
+                observer.stream.close()
+            raise
+        finally:
+            for fd in pass_fds:
+                os.close(fd)
+        if observer:
+            observer.start()
         out = _CappedReader(proc.stdout, lim.output_cap_bytes)
         err = _CappedReader(proc.stderr, lim.output_cap_bytes)
         out.start()
@@ -361,6 +383,11 @@ class Environment:
             time.sleep(0.02)
         report = self._read_report(rep_r)
         stragglers = self._reap_scope(unit, report.get("cgroup")) if (reap or timed_out or cancelled) else 0
+        if observer:
+            observer.join(timeout=2)
+            if observer.is_alive() or (not observer.ready and not (timed_out or cancelled)):
+                raise EnvFailure("kernel denial observer failed: " + err.text()[-300:])
+            report["syscall_denials"] = observer.facts()
         out.join(timeout=2)
         err.join(timeout=2)
         if "launcher_error" in report:
@@ -390,6 +417,8 @@ class Environment:
                 if not chunk:
                     break
                 data += chunk
+                if b"\n" in data:
+                    break
         finally:
             os.close(fd)
         line = data.decode(errors="replace").strip().splitlines()

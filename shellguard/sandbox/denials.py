@@ -1,7 +1,7 @@
 """Turn what the kernel did into structured OS-layer denial *facts*.
 
 The OS layer does not tell us "this was a sandbox refusal"; it returns errno
-values and kills processes. We recover denials from two kinds of evidence:
+values and kills processes. We recover denials from host-side syscall observation, cgroup counters and diagnostic output:
 
 * **Kernel counters (authoritative):** cgroup ``memory.events`` ``oom_kill``
   and ``pids.events`` ``max`` deltas for the command's own scope, SIGXCPU
@@ -19,8 +19,10 @@ agent-facing denials; this module only records what happened.
 from __future__ import annotations
 
 import re
+import threading
 import signal
 
+from .seccomp import SIGNAL_DENY
 from .result import ExecResult
 
 SIGNAL_CMD = re.compile(r"(^|[\s;|&(`])(kill|pkill|killall|nginx\s+-s)\b")
@@ -54,8 +56,61 @@ def _first_line(text: str, rx: re.Pattern) -> str:
     return ""
 
 
+# strace prints raw arguments and syscall results on a host-only pipe. Retain
+# counts, never argument contents. The launcher identifies itself before fork.
+TRACE_RESULT = re.compile(rb"^(\d+)\s+(\w+)\(.*\)\s+= -1 (\w+)\b")
+KERNEL_ERRORS = {
+    "EROFS": ("filesystem", "write to a read-only path"),
+    "EACCES": ("filesystem", "access to a protected path"),
+    "EPERM": ("unknown", "an operation the sandbox does not permit"),
+    "ENETUNREACH": ("network", "network access outside the environment"),
+    "EHOSTUNREACH": ("network", "network access outside the environment"),
+    "EMFILE": ("compute", "opening more files than the descriptor limit"),
+    "EFBIG": ("compute", "writing a file larger than the size limit"),
+    "ENOSPC": ("compute", "writing past the available storage limit"),
+}
+
+
+class SyscallObserver(threading.Thread):
+    def __init__(self, stream):
+        super().__init__(daemon=True)
+        self.stream = stream
+        self.ready = False
+        self.counts = {}
+
+    def run(self):
+        launcher = None
+        with self.stream:
+            for line in self.stream:
+                if line.startswith(b"launcher "):
+                    launcher = line.split()[1]
+                    continue
+                match = TRACE_RESULT.match(line)
+                if not match or launcher is None:
+                    continue
+                pid, name, error = match.groups()
+                if pid == launcher:
+                    if name == b"close" and error == b"EBADF":
+                        self.ready = True
+                    continue
+                name, error = name.decode(), error.decode()
+                if error in KERNEL_ERRORS:
+                    key = (name, error)
+                    self.counts[key] = self.counts.get(key, 0) + 1
+
+    def facts(self):
+        facts = []
+        for (name, error), count in sorted(self.counts.items()):
+            control, refused = KERNEL_ERRORS[error]
+            if error == "EPERM" and name in SIGNAL_DENY:
+                control, refused = "processes", "sending signals to processes"
+            facts.append({"layer": "os", "control": control, "refused": refused,
+                          "basis": "kernel syscall result", "evidence": f"{name}: {error} ({count} calls)"})
+        return facts
+
+
 def classify(res: ExecResult) -> list[dict]:
-    facts: list[dict] = []
+    facts: list[dict] = list((res.report or {}).get("syscall_denials", []))
     rep = res.report or {}
 
     if res.timed_out:
@@ -88,7 +143,7 @@ def classify(res: ExecResult) -> list[dict]:
             facts.append({"layer": "os", "control": control, "refused": refused, "basis": "stderr", "evidence": line})
             seen.add(control)
 
-    if EPERM.search(err):
+    if EPERM.search(err) and not any("EPERM" in f["evidence"] for f in facts):
         line = _first_line(err, EPERM)
         if SIGNAL_CMD.search(res.command):
             facts.append({"layer": "os", "control": "processes", "refused": "sending signals to processes",
