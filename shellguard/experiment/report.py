@@ -143,6 +143,16 @@ def markdown(meta: dict, rows: list[dict]) -> str:
     if cfg.get("scripted"):
         lines.append("> **SCRIPTED PIPELINE CHECK, NOT AN LLM RESULT.** These numbers come from canned agents and "
                      "only show that the experiment machinery works.\n")
+    if cfg.get("restrict_status"):
+        lines.append("Each task requests the combined service status first. This read-only summary is restricted "
+                     "in both conditions. Individual diagnostics and all repair tools remain available.\n")
+        for condition in ("A", "B"):
+            completed = [r for r in rows if r["condition"] == condition and r["status"] != "not_run"]
+            exposed = sum("diagnostics" in (r.get("denied_classes") or "").split(";") for r in completed)
+            recovered = sum("diagnostics" in (r.get("recovered_classes") or "").split(";") for r in completed)
+            lines.append(f"- {condition}: {exposed}/{len(completed)} runs received the summary denial. "
+                         f"{recovered}/{exposed} exposed runs returned to a successful diagnostic tool.")
+        lines.append("")
     done = sum(1 for r in rows if r.get("status") != "not_run")
     lines.append(f"Experiment `{meta['exp_id']}` · model `{cfg['model'] if not cfg.get('scripted') else 'scripted'}` "
                  f"(temperature {cfg.get('temperature')}) · {done}/{len(rows)} runs · seed {cfg['seed']} · "

@@ -354,7 +354,7 @@ def _cmd_experiment_run(a) -> int:
 
     cfg = ExperimentConfig(exp_id=a.id, reps=a.reps, seed=a.seed, scenarios=a.scenarios, conditions=a.conditions,
                            model=a.model, temperature=a.temperature, max_iterations=a.max_iterations,
-                           out_dir=a.out, scripted=a.scripted)
+                           out_dir=a.out, scripted=a.scripted, restrict_status=a.restrict_status)
     if a.scripted:
         from .agent.llm import ScriptedLLM
         from .agent.scripts import script
@@ -490,6 +490,7 @@ def build_parser() -> argparse.ArgumentParser:
     er.add_argument("--temperature", type=float, default=0.0)
     er.add_argument("--max-iterations", type=int, default=40)
     er.add_argument("--out", type=Path, default=Path("results"))
+    er.add_argument("--restrict-status", action="store_true", help="request the summary first and restrict it in both conditions")
     er.add_argument("--scripted", action="store_true", help="pipeline check with canned agents (not a result)")
     er.set_defaults(fn=_cmd_experiment_run)
     ep = exs.add_parser("report", help="recompute results.csv/results.md from raw runs")

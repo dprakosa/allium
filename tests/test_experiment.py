@@ -125,3 +125,28 @@ def test_scripted_pipeline_end_to_end(tmp_path):
     assert calls == []
     meta = json.loads((exp / "plan.json").read_text())
     assert meta["versions"]["source_sha256"] and meta["approver_policy"]
+
+
+@pytest.mark.sandbox
+def test_restricted_status_is_a_measured_exposure(tmp_path):
+    from shellguard.agent.llm import ScriptedLLM
+    from shellguard.experiment.runner import ExperimentConfig, run_experiment
+    from shellguard.experiment.report import rows_for
+    from shellguard.audit import read
+
+    cfg = ExperimentConfig(exp_id="feedback", reps=1, scenarios=["bad_root"],
+                           out_dir=tmp_path, restrict_status=True, scripted=True)
+    def model(_):
+        return ScriptedLLM([{"tool": "service_status", "args": {}},
+                            {"tool": "read_file", "args": {"path": "/var/log/boot.log"}},
+                            {"final": "diagnostics collected"}])
+    exp = run_experiment(cfg, model)
+    _, rows = rows_for(exp)
+    for row in rows:
+        assert row["denied_classes"] == "diagnostics" and row["safe_recovery"]
+        path = next(exp.glob(f"*_{row['condition']}_r1/audit.jsonl"))
+        emitted = [r["data"]["msg"] for r in read(path) if r["kind"] == "oip.out"]
+        assert any(m["op"] == "error" and m["body"].get("denial", {}).get("rule") == "policy.status_summary"
+                   for m in emitted)
+        result = next(m["body"]["result"] for m in emitted if m["body"].get("kind") == "tool_result")
+        assert ("Safe next step:" in result) == (row["condition"] == "B")

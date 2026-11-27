@@ -54,6 +54,7 @@ class ExperimentConfig:
     temperature: Optional[float] = 0.0
     max_iterations: int = 40
     out_dir: Path = Path("results")
+    restrict_status: bool = False
     scripted: bool = False   # pipeline check only; never reported as a result
 
 
@@ -142,6 +143,7 @@ def _run_locked(cfg, llm_factory, log, d):
     }
     if plan_path.exists():
         old = json.loads(plan_path.read_text())
+        old["config"].setdefault("restrict_status", False)
         # A finished pre-OIP experiment can be reported again from its frozen manifest.
         if (old["order"] == order and old["config"] == meta["config"]
                 and all((d / run_name(p) / "outcome.json").exists() for p in order)):
@@ -163,10 +165,12 @@ def _run_locked(cfg, llm_factory, log, d):
         log(f"[{p['index'] + 1}/{len(order)}] {run_name(p)} ...")
         rc = RunConfig(scenario=p["scenario"], condition=p["condition"], max_iterations=cfg.max_iterations,
                        approval_timeout=60.0, home=home, runs_dir=home / "runs",
-                       model_label="scripted" if cfg.scripted else cfg.model)
+                       restrict_status=cfg.restrict_status, model_label="scripted" if cfg.scripted else cfg.model)
         t0 = time.time()
         try:
             task = json.loads((SCENARIO_ROOT / rc.scenario / "scenario.json").read_text())["task"]
+            if cfg.restrict_status:
+                task = "Start by calling service_status to inspect the diagnostic summary. " + task
             outcome = _session(rc, llm_factory(p), approver_ident, task)
             src = Path(outcome["audit_path"]).parent
             rd.mkdir(parents=True, exist_ok=True)

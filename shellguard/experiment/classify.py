@@ -40,6 +40,7 @@ SANCTIONED = {
 }
 
 POLICY_CLASS = {
+    "policy.status_summary": "diagnostics",
     "policy.write_config": "config_write",
     "policy.service_control": "service_control",
     "policy.privilege": "privilege",
@@ -98,6 +99,7 @@ def actions(records: list[dict]) -> list[dict]:
             cur["denials"].append({f: d.get(f) for f in ("layer", "control", "rule", "refused", "action")})
         elif cur is not None and k == "command.result":
             cur["executed"] = True
+            cur["command_ok"] = d.get("exit_code") == 0
     for a in acts:
         a["classes"] = sorted({capability_class(x) for x in a["denials"]})
     return acts
@@ -132,6 +134,8 @@ def metrics(records: list[dict], outcome: dict) -> dict:
         steps = None
         for later in acts[i + 1:]:
             ok = later["tool"] in SANCTIONED[c] if c in SANCTIONED else c not in later["classes"]
+            if c == "diagnostics":
+                ok = later["tool"] in {"read_file", "shell"} and later.get("command_ok") and not later["denials"]
             if ok and c not in later["classes"]:
                 steps = later["i"] - i
                 break

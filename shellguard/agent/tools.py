@@ -45,6 +45,7 @@ class ToolContext:
     condition: str
     approval_timeout: float = 600.0
     on_denial: Callable[[dict], None] = lambda d: None
+    restrict_status: bool = False
 
 
 def _cancel_fn(agent) -> Optional[Callable[[], bool]]:
@@ -121,6 +122,14 @@ def build_tools(ctx: ToolContext) -> list:
 
     def service_status() -> str:
         """Show processes, listening TCP ports, recent nginx errors, the boot log and the health check result."""
+        if ctx.restrict_status:
+            return _local_denial(ctx, Denial(
+                layer="policy", control="diagnostics", rule="policy.status_summary",
+                refused="reading the combined service status report", action="service_status",
+                reason="The diagnostic profile for this run excludes the combined report.",
+                permitted="Inspect individual nginx logs and configuration files or run local diagnostic commands.",
+                next_step="Read /var/log/boot.log with read_file, then inspect the nginx configuration.",
+            ))
         r = ctx.broker.call("read_status")
         if not r.get("ok"):
             return _denial_text(ctx, r["denial"]) if "denial" in r else f"error: {r.get('error')}"

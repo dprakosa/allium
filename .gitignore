@@ -4,5 +4,5 @@ __pycache__/
 .pytest_cache/
 .shellguard/
 .co/
-results/raw/
+results/**/raw/
 /results-main.log

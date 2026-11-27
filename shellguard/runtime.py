@@ -63,6 +63,7 @@ class RunConfig:
     runs_dir: Optional[Path] = None
     model_label: str = ""
     session_audit: Optional[Path] = None
+    restrict_status: bool = False
 
 
 class UI:
@@ -181,7 +182,7 @@ class Run:
             broker = BrokerProcess(env, signing.approvers_path(home), audit_path)
             gate = CommandGate(env, audit, cfg.condition, on_denial=self.ui.denial)
             ctx = ToolContext(env=env, gate=gate, broker=broker.client, audit=audit, condition=cfg.condition,
-                              approval_timeout=cfg.approval_timeout, on_denial=self.ui.denial)
+                              approval_timeout=cfg.approval_timeout, on_denial=self.ui.denial, restrict_status=cfg.restrict_status)
             agent = Agent("shellguard", llm=self.llm, tools=build_tools(ctx), system_prompt=SYSTEM_PROMPT,
                           max_iterations=cfg.max_iterations, log=False, quiet=True)
             prompt, turns, summary, error = task, 0, "", None
