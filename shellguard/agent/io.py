@@ -31,7 +31,4 @@ class SessionIO(WebSocketIO):
 
     def _append_agent_message(self, message):  # private hook, see module docstring
         super()._append_agent_message(message)
-        try:
-            self._on_event(dict(message))
-        except Exception:  # an observer must never break the agent
-            pass
+        self._on_event(dict(message))

@@ -232,7 +232,14 @@ class Run:
 
     def _turn(self, agent: Agent, prompt: str, audit: AuditLog) -> tuple[str, Optional[str]]:
         events: "queue.Queue[dict]" = queue.Queue()
-        io = SessionIO(events.put)
+        def enqueue(event):
+            # Record the action before its tool can synchronously record a denial.
+            if event.get("type") == "tool_call":
+                args = {k: v for k, v in (event.get("args") or {}).items() if k != "summary"}
+                audit.append("agent.tool_call", name=event.get("name"), args=args, tool_id=event.get("tool_id"))
+            events.put(event)
+
+        io = SessionIO(enqueue)
         with self._io_lock:
             self._io = io
             self._open_requests.clear()
@@ -257,9 +264,6 @@ class Run:
                     e = events.get(timeout=0.1)
                 except queue.Empty:
                     continue
-                if e.get("type") == "tool_call":
-                    args = {k: v for k, v in (e.get("args") or {}).items() if k != "summary"}
-                    audit.append("agent.tool_call", name=e.get("name"), args=args, tool_id=e.get("tool_id"))
                 if e.get("type") == "approval_request":
                     with self._io_lock:
                         if not self._interrupted:
