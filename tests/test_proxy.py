@@ -38,6 +38,8 @@ def test_host_matching(pattern, host, ok):
     ("10.0.0.1", False), ("127.0.0.1", False), ("169.254.169.254", False), ("100.64.0.1", False),
     ("192.168.1.1", False), ("0.0.0.0", False), ("224.0.0.1", False), ("::1", False), ("fd00::1", False),
     ("fe80::1", False), ("::ffff:10.0.0.1", False), ("151.101.0.223", True), ("2606:4700::1111", True),
+    ("64:ff9b::7f00:1", False), ("64:ff9b::a9fe:a9fe", False), ("64:ff9b:1::a00:1", False),  # NAT64 to internal
+    ("64:ff9b::9765:df", True),                                                                  # NAT64 to public
 ])
 def test_internal_destinations_are_never_public(addr, public):
     assert is_public(addr) is public
@@ -194,3 +196,9 @@ def test_plain_http_one_request_per_connection_and_proxy_headers_stripped(local)
         resp += chunk
     assert resp.startswith(b"HTTP/1.1 200") and resp.endswith(b"upstream")
     assert s.recv(16) == b""
+
+
+@pytest.mark.parametrize("raw", ["pypi.org\x00.evil.com", "pypi org", "a" * 300 + ".com"])
+def test_malformed_hostnames_are_refused_not_crashed(raw):
+    with pytest.raises(Refusal):
+        normalize_host(raw)

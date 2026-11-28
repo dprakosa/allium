@@ -42,10 +42,15 @@ def home() -> Path:
 
 
 def secret_dirs() -> list[Path]:
+    """Never shared with a sandbox, nor part of a workspace: credentials, and Allium's own configuration, state
+    (journals, staged trees) and host identity key, wherever XDG_* puts them."""
+    from .. import config
+
     h = home()
-    return [h / d for d in (".ssh", ".aws", ".gnupg", ".co", ".config/gh", ".config/gcloud", ".docker", ".kube",
-                            ".netrc", ".password-store", ".local/share/keyrings", ".config/allium",
-                            ".local/state/allium")]
+    return [*(h / d for d in (".ssh", ".aws", ".gnupg", ".co", ".config/gh", ".config/gcloud", ".docker", ".kube",
+                              ".netrc", ".password-store", ".local/share/keyrings", ".config/allium",
+                              ".local/state/allium", ".local/share/allium")),
+            config.config_file().parent, config.state_dir(), config.data_dir()]
 
 
 def canonical_ro(path: str | Path) -> tuple[Path, Path]:

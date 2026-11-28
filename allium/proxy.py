@@ -62,13 +62,15 @@ def normalize_host(raw: str) -> str:
     h = (raw or "").strip()
     if not h or "@" in h:
         raise Refusal("a destination needs a hostname (and no userinfo)")
+    if not h.isprintable() or any(c.isspace() for c in h):
+        raise Refusal(f"{raw!r}: not a valid hostname")
     if is_ip_literal(h):
         raise Refusal(f"{raw}: destinations must be hostnames; IP addresses are never granted")
     h = h[:-1] if h.endswith(".") else h
     try:
         h = idna.encode(h, uts46=True).decode("ascii").lower()
-    except idna.IDNAError as e:
-        raise Refusal(f"{raw}: not a valid hostname ({e})") from None
+    except (idna.IDNAError, ValueError) as e:
+        raise Refusal(f"{raw!r}: not a valid hostname ({e})") from None
     if is_ip_literal(h):
         raise Refusal(f"{raw}: destinations must be hostnames")
     return h
@@ -81,10 +83,17 @@ def host_matches(pattern: str, host: str) -> bool:
     return host == pattern
 
 
+# NAT64 prefixes embed an IPv4 address in the low 32 bits; a translator would forward to it.
+NAT64 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
+
+
 def is_public(addr: str) -> bool:
     ip = ipaddress.ip_address(addr)
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        elif any(ip in n for n in NAT64):
+            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
     return ip.is_global and not ip.is_multicast
 
 

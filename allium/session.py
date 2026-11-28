@@ -318,7 +318,7 @@ class Session:
 
     def _record_review(self, b: bundle.Bundle) -> None:
         self.journal.append("changes.reviewed", digest=b.digest, ops=[[o["op"], o["path"]] for o in b.manifest["ops"]],
-                            dropped=b.dropped)
+                            dropped=b.dropped, risks=bundle.risks(b.manifest))
 
     def _apply_bundle(self, current: bundle.Bundle, digest: str, approver: str) -> dict:
         if not current.manifest["ops"]:

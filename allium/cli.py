@@ -87,7 +87,8 @@ def _profile(a):
 def _summary(ch: list[tuple[str, str]]) -> str:
     if not ch:
         return "no staged changes"
-    shown = "\n".join(f"  {code} {path}" for code, path in ch[:20])
+    from .text import visible
+    shown = "\n".join(f"  {code} {visible(path)}" for code, path in ch[:20])
     more = f"\n  ... and {len(ch) - 20} more" if len(ch) > 20 else ""
     return f"{len(ch)} staged change(s), not applied:\n{shown}{more}\nreview with `allium diff`"
 
@@ -134,7 +135,7 @@ def _caps_text(caps: list[str]) -> str:
 
 
 def _terminal_approver(tty: bool):
-    from .agent import sanitize
+    from .text import sanitize
 
     def approve(event: dict) -> dict:
         if not tty:
@@ -142,8 +143,8 @@ def _terminal_approver(tty: bool):
         print("\n" + "-" * 72, file=sys.stderr)
         print(f"The agent asks for network access, for one command:\n  {_caps_text(event['capabilities'])}",
               file=sys.stderr)
-        print(f"Command (context only; what it does depends on the workspace):\n  {sanitize(event['command'])[:500]}",
-              file=sys.stderr)
+        command = sanitize(event["command"]).replace("\n", " ⏎ ")[:500]
+        print(f"Command (context only; what it does depends on the workspace):\n  {command}", file=sys.stderr)
         if event.get("reason"):
             print(f"The agent's reason (unverified): {sanitize(event['reason'])[:500]!r}", file=sys.stderr)
         print("Anything sent there can include workspace contents.", file=sys.stderr)
@@ -155,7 +156,7 @@ def _terminal_approver(tty: bool):
 
 
 def _render(e: dict) -> None:
-    from .agent import sanitize
+    from .text import sanitize
 
     if e.get("type") == "tool_call":
         args = e.get("args") or {}
@@ -168,8 +169,9 @@ def _render(e: dict) -> None:
 
 
 def _cmd_run(a) -> int:
-    from .agent import make_llm, sanitize
+    from .agent import make_llm
     from .run import RunUI, execute
+    from .text import sanitize
 
     task = " ".join(a.task).strip() or (input("Task: ").strip() if sys.stdin.isatty() else "")
     if not task:
@@ -258,6 +260,7 @@ def _review_and_apply(session) -> int:
 
 
 def _cmd_diff(a) -> int:
+    from . import bundle
     from .session import Session
 
     s = Session.get(_workspace(a), None)
@@ -266,12 +269,13 @@ def _cmd_diff(a) -> int:
         print(json.dumps({"session": s.id, "digest": b.digest, "ops": b.manifest["ops"], "dropped": b.dropped},
                          indent=2))
         return 0
+    from .text import visible
+    for d in b.dropped:
+        print(f"(not included: {visible(d)}: {bundle.drop_reason(d)})")
     if not b.manifest["ops"]:
         print("no staged changes")
         return 0
     sys.stdout.write(text)
-    for d in b.dropped:
-        print(f"(not included: {d} is a socket, FIFO or device)")
     print(f"\nchange set {b.digest}\napply exactly this with: allium apply {b.digest[:16]}")
     return 0
 
@@ -324,7 +328,7 @@ def _show_journal(path: Path, a, verify) -> int:
         return 0 if ok else 4
     for rec in audit.read(path):
         if a.json:
-            print(json.dumps(rec, ensure_ascii=False))
+            print(json.dumps(rec))           # ASCII escapes: records hold agent and sandbox text
             continue
         d = rec["data"]
         when = time.strftime("%H:%M:%S", time.localtime(rec["ts"]))
@@ -338,7 +342,8 @@ def _show_journal(path: Path, a, verify) -> int:
             summary += f"  {d['reason']}"
         if rec["kind"] == "exec":
             summary += f"  -> exit {d['exit_code']}, {d.get('staged_count', 0)} staged"
-        summary = " ".join(str(summary).split())
+        from .text import visible
+        summary = visible(" ".join(str(summary).split()))
         print(f"{rec['seq']:>4} {when} {rec['actor']:<16} {rec['kind']:<22} {summary[:160]}")
     return 0
 

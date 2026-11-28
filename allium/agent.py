@@ -13,7 +13,6 @@ Tools are agent-aware (``agent`` parameter), so an interrupt cancels a running c
 from __future__ import annotations
 
 import os
-import re
 import shlex
 from collections.abc import Callable
 from pathlib import Path
@@ -27,7 +26,6 @@ from .proxy import Refusal
 from .session import ExecOutcome, Live
 
 MAX_TOOL_OUTPUT = 32 * 1024
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\x9b]|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-Z\\-_]")
 
 SYSTEM_PROMPT = """\
 You are a software engineering agent working autonomously in a Git repository.
@@ -43,11 +41,6 @@ Your environment:
 Work methodically: understand the problem, make the smallest correct change, and verify it (run the tests).
 When you are done, reply with a short summary: what was wrong, what you changed, and how you verified it.
 """
-
-
-def sanitize(text: str) -> str:
-    """Strip terminal control sequences from text that came from the agent or the sandbox."""
-    return _CONTROL.sub("", text)
 
 
 def project_instructions(workspace: Path) -> str:

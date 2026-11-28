@@ -202,3 +202,79 @@ def test_review_diff_is_rendered_from_the_bundle(tmp_path):
     text = bundle.render_diff(b.dir, b.manifest)
     assert "-m\n+m2\n" in text and "new run.sh (mode 100755)" in text and "<binary, 3 bytes" in text
     assert "symlink -> mod.txt" in text and "deleted del.txt" in text
+
+
+def _f(mode="100644"):
+    return {"type": "file", "mode": mode, "sha256": "0" * 64, "size": 1}
+
+
+@pytest.mark.parametrize("path,before,after,flag", [
+    (".envrc", None, _f(), "read or run by tools"),
+    ("sub/.envrc", _f(), _f(), "read or run by tools"),
+    (".github/workflows/ci.yml", None, _f(), "read or run by tools"),
+    (".vscode/tasks.json", None, _f(), "read or run by tools"),
+    (".gitattributes", None, _f(), "read or run by tools"),
+    ("build.sh", _f(), _f("100755"), "becomes executable"),
+    ("new.sh", None, _f("100755"), "becomes executable"),
+    ("link", None, {"type": "symlink", "target": "/home/someone/.ssh/id_ed25519"}, "outside the repository"),
+    ("a/link", None, {"type": "symlink", "target": "../../x"}, "outside the repository"),
+])
+def test_review_flags_changes_that_act_on_the_host(path, before, after, flag):
+    flagged = bundle.risks({"ops": [{"op": "add" if before is None else "modify", "path": path,
+                                     "before": before, "after": after}]})
+    assert len(flagged) == 1 and flag in flagged[0] and flagged[0].startswith(path)
+
+
+@pytest.mark.parametrize("path,before,after", [
+    ("src/app.py", None, _f()),
+    ("run.sh", _f("100755"), _f("100755")),            # already executable
+    ("a/link", None, {"type": "symlink", "target": "../b"}),
+    (".envrc", _f(), None),                             # deleting is not a risk
+])
+def test_ordinary_changes_are_not_flagged(path, before, after):
+    assert bundle.risks({"ops": [{"op": "x", "path": path, "before": before, "after": after}]}) == []
+
+
+def test_flagged_changes_are_shown_at_the_end_of_the_diff(tmp_path):
+    real, staged, base = _staged(tmp_path, {"a.txt": "a\n"}, lambda s: (s / ".envrc").write_text("export X=1\n"))
+    b = _build(tmp_path, real, staged, base)
+    diff = bundle.render_diff(b.dir, b.manifest)
+    assert diff.rstrip().endswith("! .envrc: read or run by tools on your machine")
+
+
+def test_escape_sequences_in_names_and_content_are_shown_not_sent_to_the_terminal(tmp_path):
+    def edit(s):
+        (s / "f\x1b[31mRED").write_text("x\n")
+        (s / "notes.txt").write_bytes(b"hello\x1b[2K\x1b[1A\rhidden\nFAKE\n")
+    real, staged, base = _staged(tmp_path, {"a.txt": "a\n"}, edit)
+    b = _build(tmp_path, real, staged, base)
+    diff = bundle.render_diff(b.dir, b.manifest)
+    assert "\x1b" not in diff and "\r" not in diff
+    assert "+++ b/f\\x1b[31mRED" in diff
+    assert "+hello\\x1b[2K\\x1b[1A\\x0dhidden\n" in diff
+
+
+def test_git_metadata_at_any_depth_is_never_part_of_a_change_set(tmp_path):
+    def edit(s):
+        (s / "sub" / ".git").mkdir(parents=True)
+        (s / "sub" / ".git" / "config").write_text("[core]\n\tfsmonitor = touch /tmp/pwned\n")
+        (s / "d").mkdir()
+        (s / "d" / ".git").write_text("gitdir: ../../evil\n")
+        (s / "ok.txt").write_text("fine\n")
+    real, staged, base = _staged(tmp_path, {"a.txt": "a\n"}, edit)
+    b = _build(tmp_path, real, staged, base)
+    assert [o["path"] for o in b.manifest["ops"]] == ["ok.txt"]
+    assert sorted(b.dropped) == ["d/.git", "sub/.git/config"]
+    assert bundle.drop_reason("sub/.git/config") == "Git metadata is never applied"
+
+
+@pytest.mark.parametrize("path", ["sub/.git/config", "d/.git", ".git/hooks/pre-commit", "a/.git/b/c"])
+def test_a_forged_bundle_cannot_write_git_metadata(tmp_path, path):
+    with pytest.raises(bundle.BundleError, match="Git metadata"):
+        bundle.check_path(path)
+
+
+def test_a_bare_repository_shape_is_flagged():
+    ops = [{"op": "create", "path": p, "after": _f()} for p in ("vendor/bare/HEAD", "vendor/bare/config")]
+    assert any("vendor/bare/: looks like a Git repository" in r for r in bundle.risks({"ops": ops}))
+    assert bundle.risks({"ops": [{"op": "create", "path": "docs/HEAD", "after": _f()}]}) == []

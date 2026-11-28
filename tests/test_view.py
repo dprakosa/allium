@@ -99,3 +99,21 @@ def test_memory_flag_overrides_config(tmp_path):
     cfg.write_text('[limits]\nmemory = "2G"\n')
     assert load(config_path=cfg).memory_bytes() == 2 * 1024**3
     assert load(memory="3G", config_path=cfg).memory_bytes() == 3 * 1024**3
+
+
+def test_allium_state_config_and_host_key_are_secret_wherever_xdg_puts_them(tmp_path, monkeypatch):
+    from allium.sandbox import view
+    for var in ("XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"):
+        monkeypatch.setenv(var, str(tmp_path / var.lower()))
+    dirs = set(view.secret_dirs())
+    assert {tmp_path / "xdg_state_home" / "allium", tmp_path / "xdg_config_home" / "allium",
+            tmp_path / "xdg_data_home" / "allium"} <= dirs
+
+
+def test_a_workspace_containing_allium_state_is_refused(tmp_path, monkeypatch):
+    from allium.workspace import Unsupported, find_workspace
+    ws = tmp_path / "repo"
+    (ws / ".git").mkdir(parents=True)
+    monkeypatch.setenv("XDG_STATE_HOME", str(ws / "state"))
+    with pytest.raises(Unsupported, match="contains"):
+        find_workspace(ws)

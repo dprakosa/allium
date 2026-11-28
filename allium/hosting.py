@@ -19,12 +19,14 @@ from pathlib import Path
 
 from connectonion import Agent
 
-from .agent import SYSTEM_PROMPT, build_tools, identity_of, journal_tool_calls, project_instructions, sanitize
+from .agent import SYSTEM_PROMPT, build_tools, identity_of, journal_tool_calls, project_instructions
 from .authz import Participant, Unauthorised
+from .bundle import risks
 from .config import data_dir
 from .errors import AlliumError
 from .profile import Profile
 from .session import Live, Session
+from .text import visible
 
 MAX_DIFF = 16 * 1024
 
@@ -76,8 +78,9 @@ class HostedWorker(Agent):
         io = getattr(self, "io", None)
         if io is None:
             return f"Allium: {summary}."
+        flagged = risks(b.manifest)
         io.send({"type": "approval_needed", "id": f"apply_{b.digest[:12]}", "tool": "apply", "digest": b.digest,
-                 "changes": [list(c) for c in changes], "diff": sanitize(diff[:MAX_DIFF]),
+                 "changes": [[code, visible(path)] for code, path in changes], "diff": diff[:MAX_DIFF], "risks": flagged,
                  "arguments": {"digest": b.digest},
                  "description": f"apply {summary} to the operator's workspace"})
         reply = io.receive()

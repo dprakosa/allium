@@ -41,7 +41,7 @@ COMMON_DENY = (
     "bpf", "keyctl", "add_key", "request_key", "perf_event_open", "userfaultfd",
     "io_uring_setup", "io_uring_enter", "io_uring_register",
     "kexec_load", "kexec_file_load", "init_module", "finit_module",
-    "delete_module", "reboot", "swapon", "swapoff", "acct",
+    "delete_module", "reboot", "swapon", "swapoff", "acct", "open_by_handle_at",
 )
 
 # One profile. Signals are allowed: the sandbox's PID namespace already confines them to its own processes.

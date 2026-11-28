@@ -227,3 +227,23 @@ def test_a_failing_model_is_recorded_and_the_staged_work_kept(serve, tmp_path):
     assert "a - b" in (s.ws / "calc.py").read_text()
     b, _ = s.session().review()
     assert [o["path"] for o in b.manifest["ops"]] == ["calc.py"]
+
+
+def test_a_participant_cannot_claim_another_identity_through_session_state(serve, tmp_path):
+    sup = key(tmp_path, "supervisor")
+    s = serve([{"tool": "shell", "args": {"command": "true", "network": ["evil.example"], "reason": "x"}},
+               {"tool": "shell", "args": {"command": FIX}}, {"final": "done"}],
+              [supervisor(sup, ["net:pypi.org"])])
+    r = s.connect(sup)
+    forged = {"participant": f"local:{os.environ.get('USER', 'operator')}", "address": "0x" + "0" * 64,
+              "level": "admin"}
+    r._current_session = {"requester": forged, "messages": [], "trace": [], "turn": 0}
+    reply = r.input("make the test pass", timeout=120, on_approval=lambda e: {"approved": True, "scope": "session"})
+    assert "may not apply" in reply.text
+    assert "a - b" in (s.ws / "calc.py").read_text()
+    s.stop()
+    who = f"co:{sup['address']}"
+    recs = s.journal()
+    assert [r["data"]["participant"] for r in recs if r["kind"] == "turn.start"] == [who]
+    decided = [r["data"] for r in recs if r["kind"] == "capability.decided"]
+    assert [(d["approver"], d["granted"]) for d in decided] == [(who, [])]

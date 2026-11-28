@@ -34,6 +34,7 @@ from pathlib import Path
 
 from .errors import AlliumError
 from .manifest import sha256_fd
+from .text import visible
 
 VERSION = "allium-changes/1"
 
@@ -59,11 +60,21 @@ def canonical(obj) -> bytes:
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
 
+def git_metadata(rel: str) -> bool:
+    """A path git treats as repository metadata: ``.git`` at any depth (a nested repository's config, hooks or a
+    gitfile run commands when git is used there). Git never tracks such paths, so no legitimate change needs one."""
+    return ".git" in rel.split("/")
+
+
+def drop_reason(rel: str) -> str:
+    return "Git metadata is never applied" if git_metadata(rel) else "it is a socket, FIFO or device"
+
+
 def check_path(rel: str) -> str:
     if not rel or rel.startswith("/") or "\0" in rel or rel != os.path.normpath(rel) or rel.split("/")[0] in ("..", "."):
         raise BundleError(f"invalid path {rel!r}")
-    if rel == ".git" or rel.startswith(".git/"):
-        raise BundleError(f"refusing a change under .git: {rel!r}")
+    if git_metadata(rel):
+        raise BundleError(f"refusing a change to Git metadata: {rel!r}")
     try:
         rel.encode("utf-8")
     except UnicodeEncodeError:
@@ -89,7 +100,7 @@ class Bundle:
     dir: Path
     digest: str
     manifest: dict
-    dropped: list[str]          # special files the change set cannot carry
+    dropped: list[str]          # paths the change set cannot carry (special files, Git metadata); see drop_reason
 
 
 def build(out: Path, base: dict[str, dict], final: dict[str, dict], *, workspace: Path, final_root: Path) -> Bundle:
@@ -104,6 +115,10 @@ def build(out: Path, base: dict[str, dict], final: dict[str, dict], *, workspace
     try:
         for path in sorted(set(base) | set(final)):
             b, f = base.get(path), final.get(path)
+            if git_metadata(path):
+                if f is not None:
+                    dropped.append(path)
+                continue
             if f is not None and f["type"] == "special":
                 dropped.append(path)
                 f = None
@@ -365,6 +380,40 @@ def _rollback(root_fd: int, bundle: Path, done: list[dict]) -> None:
 
 
 # ------------------------------------------------------------------ review
+# Files host tools act on by themselves once applied: direnv, git attributes and submodules, CI, editor and dev-container
+# tasks, git hooks managers, npm configuration.
+HOST_EXECUTED = (".envrc", ".gitattributes", ".gitmodules", ".pre-commit-config.yaml", ".npmrc", ".yarnrc",
+                 ".yarnrc.yml")
+HOST_EXECUTED_DIRS = (".github/workflows/", ".gitlab-ci.yml", ".vscode/", ".idea/", ".devcontainer/", ".husky/")
+
+
+def risks(man: dict) -> list[str]:
+    """Changes that can act on the operator's machine after they are applied; shown prominently in review."""
+    out = []
+    written = {op["path"] for op in man["ops"] if op.get("after")}
+    bare = {p.rsplit("/", 1)[0] if "/" in p else "" for p in written if p.rsplit("/", 1)[-1] == "HEAD"}
+    for d in sorted(bare):
+        prefix = f"{d}/" if d else ""
+        if f"{prefix}config" in written or any(p.startswith(f"{prefix}objects/") for p in written):
+            out.append(f"{visible(d or '.')}/: looks like a Git repository; git commands run there use its config")
+    for op in man["ops"]:
+        path, b, a = op["path"], op.get("before"), op.get("after")
+        shown = visible(path)
+        if a is None:
+            continue
+        if a["type"] == "symlink":
+            target = a["target"]
+            resolved = os.path.normpath(os.path.join(os.path.dirname(path), target))
+            if target.startswith("/") or resolved == ".." or resolved.startswith("../"):
+                out.append(f"{shown}: symlink pointing outside the repository ({visible(target)})")
+        elif a.get("mode") == "100755" and (b is None or b.get("mode") != "100755"):
+            out.append(f"{shown}: becomes executable")
+        name = path.rsplit("/", 1)[-1]
+        if name in HOST_EXECUTED or any(path == d.rstrip("/") or path.startswith(d) for d in HOST_EXECUTED_DIRS):
+            out.append(f"{shown}: read or run by tools on your machine")
+    return out
+
+
 def render_diff(bundle: Path, man: dict) -> str:
     out = []
     for op in man["ops"]:
@@ -374,20 +423,26 @@ def render_diff(bundle: Path, man: dict) -> str:
             if s is None:
                 return []
             if s["type"] == "symlink":
-                return [f"symlink -> {s['target']}\n"]
+                return [f"symlink -> {visible(s['target'])}\n"]
             raw = (bundle / "blobs" / s["sha256"]).read_bytes()
             if b"\0" in raw[:8000]:
                 return [f"<binary, {s['size']} bytes, sha256 {s['sha256'][:12]}>\n"]
-            text = raw.decode("utf-8", errors="replace")
-            return [ln if ln.endswith("\n") else ln + "\n\\ No newline at end of file\n" for ln in text.splitlines(True)]
+            parts = raw.decode("utf-8", errors="replace").split("\n")    # only \n ends a line; \r etc. are shown
+            out = [visible(p) + "\n" for p in parts[:-1]]
+            return out + [visible(parts[-1]) + "\n\\ No newline at end of file\n"] if parts[-1] else out
 
-        body = list(difflib.unified_diff(lines(b), lines(a), f"a/{op['path']}" if b else "/dev/null",
-                                         f"b/{op['path']}" if a else "/dev/null"))
-        header = f"{ {'create': 'new', 'delete': 'deleted', 'modify': 'modified'}[op['op']] } {op['path']}"
+        path = visible(op["path"])
+        body = list(difflib.unified_diff(lines(b), lines(a), f"a/{path}" if b else "/dev/null",
+                                         f"b/{path}" if a else "/dev/null"))
+        header = f"{ {'create': 'new', 'delete': 'deleted', 'modify': 'modified'}[op['op']] } {path}"
         if b and a and b.get("mode") != a.get("mode"):
             header += f" (mode {b.get('mode')} -> {a.get('mode')})"
         elif a and a.get("mode") == "100755" and not b:
             header += " (mode 100755)"
         out.append(header + "\n")
         out.extend(body)
+    flagged = risks(man)
+    if flagged:
+        out.append("\nReview carefully: these changes can act on your machine once applied:\n")
+        out.extend(f"  ! {r}\n" for r in flagged)
     return "".join(out)

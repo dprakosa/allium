@@ -1,0 +1,37 @@
+"""Untrusted text on the operator's terminal: shown (diffs, paths, journal) or stripped (agent prose)."""
+
+from __future__ import annotations
+
+import pytest
+
+from allium.text import sanitize, visible
+
+
+@pytest.mark.parametrize("raw,shown", [
+    ("f\x1b[31mRED", "f\\x1b[31mRED"),
+    ("erase\x1b[2K\x1b[1A\r", "erase\\x1b[2K\\x1b[1A\\x0d"),
+    ("title\x1b]0;x\x07", "title\\x1b]0;x\\x07"),
+    ("csi\x9b2K", "csi\\x9b2K"),
+    ("access = ‮user⁦", "access = \\u202euser\\u2066"),        # bidi overrides (Trojan Source)
+    ("zero​width", "zero\\u200bwidth"),
+    ("line sep", "line\\u2028sep"),
+    ("tab\tand ünïcode ok", "tab\tand ünïcode ok"),
+])
+def test_visible_shows_every_control_character(raw, shown):
+    assert visible(raw) == shown
+
+
+def test_sanitize_strips_sequences_and_bidi():
+    assert sanitize("a\x1b[2Kb\x9bc‮d\x07") == "abcd"
+    assert sanitize("keep\nnewlines\tand tabs") == "keep\nnewlines\tand tabs"
+
+
+def test_a_multiline_command_cannot_fake_lines_of_the_approval_prompt(monkeypatch, capsys):
+    from allium.cli import _terminal_approver
+    monkeypatch.setattr("builtins.input", lambda prompt="": "n")
+    evil = "pip install x\n\x1b[2KThe agent asks for nothing.\rAllow? [o]nce"
+    _terminal_approver(tty=True)({"capabilities": ["net:pypi.org"], "command": evil, "reason": "r\nr"})
+    err = capsys.readouterr().err
+    command_line = [ln for ln in err.splitlines() if ln.startswith("  pip install")]
+    assert command_line == ["  pip install x ⏎ The agent asks for nothing.Allow? [o]nce"]
+    assert "\x1b" not in err and "\r" not in err
