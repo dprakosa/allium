@@ -1,7 +1,7 @@
-"""F-1: every helper process Allium starts gets a constructed environment.
+"""Every helper process Allium starts gets a constructed environment.
 
-Found in P1a: the `systemctl` helpers inherited the operator's environment, so an inherited LD_PRELOAD ran
-inside them. The static test keeps any module from calling `subprocess` directly; the sandbox test proves the
+Regression: `systemctl` helpers once inherited the operator's environment, so an inherited LD_PRELOAD ran inside
+them. The static test keeps any module from calling `subprocess` directly; the sandbox test proves the
 property dynamically with an LD_PRELOAD canary that records which programs loaded it.
 """
 

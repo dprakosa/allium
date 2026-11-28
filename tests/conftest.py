@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-# ------------------------------------------------------------------ staged workspace (v0.2)
+# ------------------------------------------------------------------ workspaces and sessions
 GIT_ENV = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "LANG": "C.UTF-8",
            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
 

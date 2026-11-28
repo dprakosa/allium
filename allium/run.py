@@ -35,6 +35,7 @@ class RunUI:
     """How a run talks to its operator. Defaults are silent and non-interactive (requests are refused)."""
     approve: Callable[[dict], dict] = lambda event: {"approved": False, "feedback": "no approver is available"}
     event: Callable[[dict], None] = lambda e: None
+    note: Callable[[str], None] = lambda text: None           # messages for the operator (e.g. likely secrets)
     resume: Callable[[], str | None] = lambda: None          # guidance to continue with, or None to stop
     interrupt_when: Callable[[dict], bool] | None = None      # interrupt when an event matches
     interrupt_signal: threading.Event | None = None           # set from any thread to interrupt (like Ctrl-C)
@@ -59,6 +60,8 @@ def execute(start: Path, task: str, llm, profile: Profile, ui: RunUI | None = No
     authority = session.authority()
     session.journal.append("run.start", task=task, model=model_label or getattr(llm, "model", "?"),
                            approver=operator(), likely_secrets=warnings)
+    for w in warnings:
+        ui.note(f"{w} looks like a secret and is readable inside the sandbox")
     with session.live(profile, authority) as live:
         if net:
             req = authority.request(list(net), {"run": task}, requested_by=operator())

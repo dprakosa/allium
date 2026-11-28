@@ -90,7 +90,7 @@ def approver_of(agent) -> str | None:
 
 
 def build_tools(live: Live, authority: Authority) -> list:
-    # Optional[...], not `list[str] | None`: ConnectOnion 1.9.6 maps the PEP 604 form to "string" (docs/oip.md 5.5).
+    # Optional[...], not `list[str] | None`: ConnectOnion 1.9.6 maps the PEP 604 form to "string" (docs/connectonion.md).
     def shell(command: str, network: Optional[list[str]] = None, reason: str = "", agent=None) -> str:  # noqa: UP045
         """Run a shell command (POSIX sh) in the sandboxed repository. Changes stay staged for human review.
 

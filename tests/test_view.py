@@ -38,7 +38,7 @@ def test_ro_resolves_symlinks(tmp_path):
 
 
 def test_ro_refuses_sockets_and_fifos(tmp_path):
-    """A read-only mount does not stop connect() on a socket or writes to a FIFO (demonstrated in P1a)."""
+    """A read-only mount does not stop connect() on a socket or writes to a FIFO, so --ro refuses them."""
     d = tmp_path / "share"
     d.mkdir()
     s = socket.socket(socket.AF_UNIX)

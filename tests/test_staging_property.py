@@ -3,7 +3,6 @@ a pristine copy of the workspace reproduces exactly what the sandbox ended up wi
 dropped; out-of-scope paths untouched). Otherwise the capture fails closed with a clear error.
 
 The oracle is computed *inside* the sandbox by separate code, independent of the controller's manifest and capture.
-Promoted from P1a (spikes/test_s2_staging.py, path B), now through the production StagedSandbox, manifest and bundle.
 Longer runs: ALLIUM_EXAMPLES=1000.
 """
 

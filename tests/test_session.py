@@ -1,4 +1,4 @@
-"""The P1b completion criterion, end to end through the CLI: `allium exec` works on a normal Git repository,
+"""The core workflow, end to end through the CLI: `allium exec` works on a normal Git repository,
 leaves every change staged, `diff` shows an accurate diff, and `apply` (or `discard`) acts on exactly the reviewed
 change set."""
 

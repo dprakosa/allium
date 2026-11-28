@@ -1,5 +1,5 @@
 """The egress proxy, without a sandbox: host handling, address classes, and behaviour against local upstreams with an
-injected resolver. Promoted from the P1a spike (spikes/test_s3_proxy.py at 6e923ed)."""
+injected resolver."""
 
 from __future__ import annotations
 

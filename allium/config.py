@@ -57,7 +57,7 @@ class SandboxConfig:
     slice_tasks_max: int | None = None
 
 
-# ------------------------------------------------------------------ workspace sandbox (v0.2)
+# ------------------------------------------------------------------ workspace sandbox
 def state_dir() -> Path:
     """Sessions, staged trees, change sets and journals. Never inside a workspace; never mounted in a sandbox."""
     base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
@@ -69,8 +69,8 @@ def config_file() -> Path:
     return Path(base) / "allium" / "config.toml"
 
 
-# Session resource budget. Real builds, package managers and test suites need far more than a fixed 256 MiB per
-# command (finding F-3: realistic workloads were OOM-killed under one). The memory budget scales with the
+# Session resource budget. Real builds, package managers and test suites need far more than a small fixed
+# per-command ceiling (ordinary tools were OOM-killed under 256 MiB). The memory budget scales with the
 # machine: by default half of physical RAM for everything a session starts, so the host always keeps the other half.
 WORKSPACE_TIMEOUT = 600.0
 WORKSPACE_MEMORY = "50%"          # of physical RAM, or an absolute size such as "6G"

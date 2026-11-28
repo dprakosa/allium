@@ -1,6 +1,6 @@
 """`allium` command line.
 
-    allium run [TASK] [-C DIR] [--model M] [--net HOST] [...]   the worker agent does TASK; changes stay staged
+    allium run [-C DIR] [--model M] [--net HOST] TASK     the worker agent does TASK; changes stay staged
     allium exec [-C DIR] [--net HOST] [--ro PATH] [--path DIR] [--env K=V] [--timeout S] [--memory M] -- CMD...
     allium diff [-C DIR]                  review the staged change set (prints its digest)
     allium apply DIGEST [-C DIR]          apply exactly that reviewed change set to the workspace
@@ -183,8 +183,9 @@ def _cmd_run(a) -> int:
         g = input("\ninterrupted. Guidance to continue with (empty line to stop): ").strip()
         return g or None
 
-    r = execute(_workspace(a), task, llm, profile, RunUI(approve=_terminal_approver(tty), event=_render,
-                                                           resume=resume), net=a.net, model_label=a.model)
+    ui = RunUI(approve=_terminal_approver(tty), event=_render, resume=resume,
+               note=lambda text: print(f"allium: note: {text}", file=sys.stderr))
+    r = execute(_workspace(a), task, llm, profile, ui, net=a.net, model_label=a.model)
     print("\n" + sanitize(r.summary).strip())
     if r.error:
         print(f"\nallium: the agent stopped with an error: {r.error}", file=sys.stderr)

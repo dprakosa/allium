@@ -8,4 +8,4 @@ Kept import-light on purpose: allium.sandbox.launch is executed with `python -I 
 namespaces and must not drag in third-party code.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0.dev0"

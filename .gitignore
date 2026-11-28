@@ -1,7 +1,14 @@
-.venv/
+# Python
 __pycache__/
 *.egg-info/
+build/
+dist/
+.venv/
+
+# Tools
 .pytest_cache/
+.hypothesis/
+.ruff_cache/
+
+# ConnectOnion local state
 .co/
-/results/
-/results-main.log

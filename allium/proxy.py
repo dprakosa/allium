@@ -2,7 +2,7 @@
 
 The sandbox has no route and no DNS. Its commands get ``HTTP(S)_PROXY`` pointing at a listening socket that lives in
 the sandbox's network namespace (``sandbox/netns.py``) while the logic below runs in the controller. Each request is
-checked in this order (spiked and tested in P1a, docs/spikes/p1a-report.md §4):
+checked in this order:
 
 1. the authority must be a hostname: IP literals are refused in every form (decimal, octal, hex, bracketed, mapped);
 2. normalise (lowercase, one trailing dot stripped, IDNA -> punycode); refuse userinfo;

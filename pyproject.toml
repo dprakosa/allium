@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "allium"
-version = "0.1.0"
-description = "Bounded autonomy for agents with a shell: a staged, kernel-enforced workspace sandbox"
+version = "0.2.0.dev0"
+description = "Bounded autonomy for AI agents with a shell: a staged, kernel-enforced workspace sandbox"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
@@ -22,7 +22,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Topic :: Security",
-    "Topic :: System :: Systems Administration",
+    "Topic :: Software Development",
 ]
 dependencies = [
     "connectonion==1.9.6",

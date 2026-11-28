@@ -1,7 +1,6 @@
-"""Security properties of the staged workspace sandbox, checked from inside a real one.
-
-Promoted from the P1a spikes (docs/spikes/p1a-report.md): environment isolation (with a negative control), the
-narrowed host view, no network, F-2, the seccomp profile, special files, the overlay, session limits, the freezer.
+"""Security properties of the staged workspace sandbox, checked from inside a real one: environment isolation (with a
+negative control), the narrowed host view, no network, init under dash, the seccomp profile, special files, the
+overlay, session limits and the freezer.
 """
 
 from __future__ import annotations
@@ -137,7 +136,7 @@ def test_host_loopback_services_are_unreachable(sandbox):
 
 
 def test_f2_init_starts_when_the_controller_has_many_fds_open(sandbox):
-    """F-2: an init script using `<&N` breaks under dash (the host's /bin/sh), which rejects N >= 10."""
+    """Regression: an init script using `<&N` breaks under dash (the host's /bin/sh), which rejects N >= 10."""
     held = [os.open("/dev/null", os.O_RDONLY) for _ in range(40)]
     try:
         assert sandbox().run("echo up").stdout == "up\n"
@@ -229,12 +228,12 @@ def test_session_slice_limits_are_set(sandbox):
     assert (cg / "pids.max").read_text().strip() == "300"
     assert (cg / "memory.max").read_text().strip() == str(1024 ** 3)
     assert (cg / "memory.swap.max").read_text().strip() == "0"
-    # No soft limit: without swap it only stalls a runaway (P1b finding); the hard limit kills promptly instead.
+    # No soft limit: without swap it only stalls a runaway; the hard limit kills promptly instead.
     assert (cg / "memory.high").read_text().strip() == "max"
 
 
 def test_default_budget_fits_realistic_workloads(sandbox):
-    """F-3: a fixed 256 MiB ceiling OOM-killed ordinary tools. The default budget (half of RAM) must let
+    """Regression: a fixed 256 MiB ceiling OOM-killed ordinary tools. The default budget (half of RAM) must let
     a command use 1 GiB."""
     from allium.config import mem_total
     if mem_total() < 4 * 1024**3:
