@@ -213,3 +213,17 @@ def test_the_example_supervisor_end_to_end(serve, tmp_path):
     assert "approve network access to pypi.org" in out.stdout and "applying change set" in out.stdout
     assert "may not apply" in out.stdout
     assert "a - b" in (s.ws / "calc.py").read_text()
+
+
+def test_a_failing_model_is_recorded_and_the_staged_work_kept(serve, tmp_path):
+    a = key(tmp_path, "a")
+    s = serve([{"tool": "shell", "args": {"command": FIX}}, {"raise": "rate limited by the provider"}],
+              [supervisor(a, ["net:pypi.org"])])
+    with pytest.raises(ConnectionError):
+        s.connect(a).input("make the test pass", timeout=60)
+    s.stop()
+    errors = [r["data"]["error"] for r in s.journal() if r["kind"] == "agent.error"]
+    assert errors and "rate limited" in errors[0]
+    assert "a - b" in (s.ws / "calc.py").read_text()
+    b, _ = s.session().review()
+    assert [o["path"] for o in b.manifest["ops"]] == ["calc.py"]

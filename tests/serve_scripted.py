@@ -14,11 +14,19 @@ from allium.profile import Profile
 from .scripted_llm import ScriptedLLM
 
 
+def _step(step):
+    if step.get("raise"):                        # simulate the model provider failing mid-turn
+        def fail(messages):
+            raise RuntimeError(step["raise"])
+        return fail
+    return step
+
+
 def main() -> None:
     spec = json.loads(Path(sys.argv[1]).read_text())
     participants = [Participant(f"co:{p['address']}", tuple(p["may_grant"]), p.get("scope", "once"), 600, p["name"])
                     for p in spec["participants"]]
-    session = serve(Path(spec["workspace"]), ScriptedLLM(spec["steps"]), Profile(timeout=60), participants,
+    session = serve(Path(spec["workspace"]), ScriptedLLM([_step(x) for x in spec["steps"]]), Profile(timeout=60), participants,
                     port=spec["port"], on_ready=lambda info: print(json.dumps(info), flush=True))
     print(json.dumps({"stopped": session.id, "state": session.state}), flush=True)
 

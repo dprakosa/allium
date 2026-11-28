@@ -55,7 +55,12 @@ class HostedWorker(Agent):
         if self.live.closed:
             return "This session's changes were already applied; the session is closed."
         journal.append("turn.start", participant=who, prompt=prompt)
-        result = super().input(prompt, *args, **kwargs)
+        try:
+            result = super().input(prompt, *args, **kwargs)
+        except BaseException as e:               # e.g. the model provider failed; the staged work is kept
+            journal.append("agent.error", participant=who, error=f"{type(e).__name__}: {e}")
+            journal.append("turn.end", participant=who, error=f"{type(e).__name__}: {e}")
+            raise
         tail = self._offer_apply(who)
         journal.append("turn.end", participant=who, summary=result)
         return f"{result}\n\n{tail}"
