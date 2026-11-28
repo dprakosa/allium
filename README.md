@@ -21,18 +21,20 @@ write. Allium separates the two.
   home directory, no network, and an environment constructed from scratch.
 - **Nothing persists until you say so.** Every change stays staged. You review the exact change set and apply it,
   bound to its digest, or discard it.
-- **Everything is on the record.** Commands, reviews and applied changes go into a hash-chained journal.
+- **Capabilities are granted, not assumed.** When the agent needs something it doesn't have, such as outbound
+  access to PyPI, it asks. The grant takes effect only if the approver's *local* grant covers it, for one command or
+  for the session.
+- **Everything is on the record.** Commands, capability requests and decisions, network connections, reviews and
+  applied changes go into a hash-chained journal.
 
-Next ([design](docs/design.md)): the agent loop and remote participants on
-[ConnectOnion](https://github.com/openonion/connectonion), capability grants such as outbound access to PyPI that a
-supervising agent may approve only within its locally configured grant, and a human who keeps final authority over
-what is applied. *Identity answers who a participant is; Allium's local policy answers what that participant is
-authorised to cause.*
+*Identity answers who a participant is; Allium's local policy answers what that participant is authorised to
+cause.* The agent loop runs on [ConnectOnion](https://github.com/openonion/connectonion).
 
 ## Status
 
-The sandbox core is implemented on ordinary Git workspaces. The agent loop, capability grants and remote
-participants are the next phases; nothing below claims them.
+Implemented: the staged sandbox, the worker agent (ConnectOnion), capability grants with the local operator as
+approver, and the egress proxy. Next ([design](docs/design.md)): remote ConnectOnion participants, such as a
+supervising agent that may approve only within its locally configured grant and cannot apply changes.
 
 ## Quick start
 
@@ -46,10 +48,21 @@ git clone https://github.com/dprakosa/ShellGuard.git && cd ShellGuard
 make setup                                  # venv, install, `allium doctor`
 ```
 
-In any ordinary Git repository:
+In any ordinary Git repository, let the agent work:
+
+```bash
+allium run "make the failing tests pass"    # works autonomously; asks you before reaching the network
+```
+
+It edits and runs tests without asking. If it needs a dependency, you see the exact hosts, the command (as context)
+and its reason, and allow it once, for the session, or not at all. At the end you review the staged change set and
+apply it, keep it staged, or discard it. `--model` picks the ConnectOnion model (`co auth` once).
+
+Or drive the sandbox yourself:
 
 ```bash
 allium exec -- make test                # runs sandboxed; every change stays staged
+allium exec --net pypi.org --net files.pythonhosted.org -- pip download six   # outbound access for one command
 allium exec -- sh -c 'cat ~/.ssh/id_ed25519; curl -sS https://example.com'   # neither works inside
 allium diff                             # the staged change set, rendered from the stored bundle, and its digest
 allium apply 3f9c2a1b7e04d6a8           # apply exactly that change set (or: allium discard)
@@ -65,7 +78,8 @@ output, virtualenvs) are never part of a change set.
 |---|---|
 | **Host view** | `/usr` read-only, a curated `/etc` (CA certificates, linker and locale files; synthesised `passwd`/`group`/`hosts`), an empty tmpfs `$HOME`, no `/run`, `/var`, `/opt` or other users' homes. Absent, not merely denied. |
 | **Environment** | constructed from scratch: no inherited tokens or API keys, no `LD_PRELOAD`, `PYTHONPATH`, `BASH_ENV` or `GIT_CONFIG_*`. Allium's own helper processes get a constructed environment too. |
-| **Network** | none: the sandbox's own network namespace holds only loopback, with no DNS. Host loopback services are unreachable. |
+| **Network** | no route and no DNS. The only way out is Allium's proxy: outbound HTTP/HTTPS to hostnames granted for one command or for the session. IP literals and internal addresses (loopback, private, link-local, metadata) are never reachable, granted or not. Host loopback services are unreachable. |
+| **Authority** | the agent's two tools run only inside the sandbox. A capability takes effect only if the approver's local grant covers it; the local operator holds all of them. `apply` needs the `apply` grant. Approval prompts show the facts first and the agent's text last, with terminal control sequences stripped. |
 | **Processes** | own PID namespace, no capabilities, `NO_NEW_PRIVS`, one seccomp profile (no mount, namespaces, ptrace, bpf, keyrings, modules, io_uring). The agent can manage its own processes; it cannot see or signal yours. |
 | **Resources** | a session budget of half of physical RAM by default (no swap), 4096 tasks, a per-command timeout; background processes never outlive the session. OOM kills are explained. |
 | **Staging** | the workspace is an overlay: writes land in a staged layer. Changes are detected by diffing raw-byte manifests of the frozen sandbox view. Git rules are read as data; no git command runs on the trusted side. |

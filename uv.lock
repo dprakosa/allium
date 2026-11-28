@@ -13,6 +13,8 @@ source = { editable = "." }
 dependencies = [
     { name = "connectonion" },
     { name = "dulwich" },
+    { name = "h11" },
+    { name = "idna" },
     { name = "pathspec" },
     { name = "pyseccomp" },
 ]
@@ -28,7 +30,9 @@ dev = [
 requires-dist = [
     { name = "connectonion", specifier = "==1.9.6" },
     { name = "dulwich", specifier = ">=1.2" },
+    { name = "h11", specifier = ">=0.16" },
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.170" },
+    { name = "idna", specifier = ">=3.10" },
     { name = "pathspec", specifier = ">=1.1" },
     { name = "pyseccomp", specifier = ">=0.1.2" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },

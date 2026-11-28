@@ -24,6 +24,18 @@ state under `$XDG_STATE_HOME/allium`, config at `~/.config/allium/config.toml`).
   - `allium log [--verify]` shows a session's hash-chained journal and re-hashes every stored change set.
   - `allium doctor [--fix]` checks the prerequisites end to end and suggests toolchain shares from `PATH`.
   - Toolchain shares, extra `PATH` entries, variables and limits come from `~/.config/allium/config.toml` or flags.
+- **The worker agent** (`allium run TASK`): a ConnectOnion `Agent` whose two tools (`shell`, `read_file`) run only
+  in the staged sandbox. Ordinary work needs no approval. Outbound access is requested per command
+  (`shell(command, network=[hosts], reason)`) and takes effect only if the approver's local grant covers it, for one
+  execution or the session. Ctrl-C interrupts the running command; guidance resumes the same session. The run ends
+  with a review: apply the exact change set, keep it staged, or discard it.
+- **Capability grants** (`allium.authz`): participants, scoped and expiring grants, `once` grants consumed by their
+  execution, and `apply` as a capability. *Identity is not authority:* an approval outside the approver's grant is
+  refused and recorded.
+- **Egress proxy**: the sandbox's only way out, HTTP/HTTPS to granted hostnames only; IP literals and internal
+  addresses are never reachable; refusals are explained to the agent. `allium exec --net HOST` grants a host for one
+  command.
+- The journal records tool calls, capability requests and decisions, and every network connection or refusal.
 - New dependencies: `dulwich` and `pathspec` (Git scope read as data, never by running git), `hypothesis` (tests).
 
 ### Fixed

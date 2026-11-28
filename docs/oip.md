@@ -146,6 +146,12 @@ or attested by the host.
   config.yaml` looks like a plain `echo`.
 * **`address.load` returns `None`** for a missing key, a corrupt key and
   missing PyNaCl alike.
+* **PEP 604 optional types become `"string"` in tool schemas.**
+  `get_json_schema_type` handles `typing.Union` but not `types.UnionType`, so
+  `network: list[str] | None` is advertised to the model as a string, while
+  `Optional[list[str]]` correctly becomes an array of strings
+  (`core/tool_factory.py`). Allium uses `Optional` for now.
+  **Suggestion:** treat `types.UnionType` like `typing.Union`.
 
 ## 6. The proposal's ambiguities, as they showed up
 

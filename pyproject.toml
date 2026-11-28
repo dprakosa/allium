@@ -27,6 +27,8 @@ classifiers = [
 dependencies = [
     "connectonion==1.9.6",
     "dulwich>=1.2",
+    "h11>=0.16",
+    "idna>=3.10",
     "pathspec>=1.1",
     "pyseccomp>=0.1.2",
 ]

@@ -3,7 +3,8 @@
 **Status:** agreed direction. P0 (research code out), P1a (security spikes,
 [`docs/spikes/p1a-report.md`](spikes/p1a-report.md)) and P1b (the sandbox core: `allium exec | diff | apply |
 discard | log | doctor` on ordinary Git workspaces) are done. The v0.1 nginx stack has been removed (it remains at
-the tag `v0.1-study`). **Next: P2**, the agent loop and capability grants.
+the tag `v0.1-study`). **P2 (the worker agent on ConnectOnion, capability grants, the egress proxy, `allium run`) is
+implemented and waiting for review.** Next: P3, remote participants.
 
 **The story every phase serves:** let an autonomous agent do useful shell work without implicitly giving it all of
 the operator's authority. ConnectOnion runs the agent loop, provides agent identity and carries remote participants'
@@ -729,7 +730,7 @@ Each phase stops for review.
   - New dependencies: `dulwich` and `pathspec` (runtime), `hypothesis` (dev).
   - One seccomp profile, no strace, session-slice limits, XDG state.
   - Commands: `exec`, `diff`/`apply`/`discard`, `log`, `doctor`.
-- **P2, controller.**
+- **P2, controller. Implemented; waiting for review.**
   - `authz` (execution-scoped `once` and `session` grants; `apply` bound to a bundle digest).
   - The proxy (reference: the P1a spike at `6e923ed`), the two tools, local `run` with terminal approvals, interrupt
     and resume.

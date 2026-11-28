@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import __version__, audit, bundle, config
+from .authz import Authority, Decision, Participant
 from .errors import AlliumError
 from .manifest import CaptureError, changes, manifest
 from .profile import Profile
@@ -68,6 +69,67 @@ class ExecOutcome:
     result: ExecResult
     changes: list[tuple[str, str]]
     capture_error: str | None = None      # the summary could not be computed; review and apply will fail closed
+    net_refusals: list[str] | None = None  # destinations the proxy refused during the command
+
+
+class Live:
+    """A session's running sandbox and egress proxy: commands run one after another in the same sandbox, so
+    background processes (a dev server) persist between them until the run ends.
+
+    Network access exists only through the proxy, and only for capabilities the session's Authority has granted:
+    for the rest of the session, or (a `once` grant) for exactly one execution."""
+
+    def __init__(self, session: Session, sb: StagedSandbox, authority: Authority, profile: Profile):
+        from .proxy import Proxy, listen_in_netns
+
+        self.session, self.sb, self.authority, self.profile = session, sb, authority, profile
+        self._refusals: list[str] = []
+        self.proxy = Proxy(authority.net_policy, self._on_net)
+        sock, port = listen_in_netns(sb.pid)
+        self.proxy.serve(sock)
+        url = f"http://127.0.0.1:{port}"
+        sb.env.update({"HTTP_PROXY": url, "HTTPS_PROXY": url, "http_proxy": url, "https_proxy": url,
+                       "NO_PROXY": "localhost,127.0.0.1,::1", "no_proxy": "localhost,127.0.0.1,::1"})
+
+    def _on_net(self, rec) -> None:
+        if rec.decision == "refused":
+            self._refusals.append(f"{rec.host}:{rec.port}: {rec.reason}")
+            self.session.journal.append("net.refused", host=rec.host, port=rec.port, reason=rec.reason)
+        else:
+            self.session.journal.append("net.connection", host=rec.host, port=rec.port, addr=rec.addr,
+                                        grant=rec.grant, bytes_up=rec.bytes_up, bytes_down=rec.bytes_down)
+
+    def run(self, command: str, *, grant: Decision | None = None, cancel=None) -> ExecOutcome:
+        self._refusals = []
+        if grant is not None:
+            self.authority.activate_once(grant)
+        try:
+            res = self.sb.run(command, cancel=cancel)
+        finally:
+            if grant is not None:
+                self.authority.end_once(grant)
+                if grant.scope == "once":
+                    self.proxy.close_grant(grant.id)
+        refusals = list(dict.fromkeys(self._refusals))
+        ch, err = self.changes()
+        self.session.journal.append(
+            "exec", command=command, profile=self.profile.to_dict(), grant=grant.id if grant else None,
+            exit_code=res.exit_code, duration=res.duration, timed_out=res.timed_out, cancelled=res.cancelled,
+            stdout=audit.cap(res.stdout), stderr=audit.cap(res.stderr), oom_kills=res.report.get("oom_kills", 0),
+            net_refusals=refusals, staged=[list(c) for c in ch[:500]], staged_count=len(ch), capture_error=err)
+        return ExecOutcome(res, ch, err, refusals)
+
+    def changes(self) -> tuple[list[tuple[str, str]], str | None]:
+        """The staged changes so far, read from the frozen sandbox (or the capture error)."""
+        ws = GitWorkspace.open(self.session.workspace)
+        self.sb.freeze()
+        try:
+            final = manifest(self.sb.merged, in_scope=ws.in_scope, prune=ws.prune)
+            return changes(self.session.base(), final), None
+        except CaptureError as e:
+            return [], str(e)
+        finally:
+            self.sb.thaw()
 
 
 class Session:
@@ -165,6 +227,22 @@ class Session:
     def _sandbox(self, profile: Profile) -> StagedSandbox:
         return StagedSandbox.start(self.workspace, self.dir / "upper", self.dir / "work", profile)
 
+    def authority(self, participants: list[Participant] = ()) -> Authority:
+        """The local operator holds every capability; other participants hold only what their grant lists."""
+        me = Participant(operator(), ("*",), "session", 8 * 3600)
+        return Authority([me, *participants], record=self.journal.append)
+
+    @contextmanager
+    def live(self, profile: Profile, authority: Authority):
+        """Run commands in one sandbox with an egress proxy, holding the session lock throughout."""
+        self._require_open()
+        with self._locked(), self._sandbox(profile) as sb:
+            lv = Live(self, sb, authority, profile)
+            try:
+                yield lv
+            finally:
+                lv.proxy.close()
+
     def _set_state(self, state: str) -> None:
         self.meta["state"] = state
         (self.dir / "session.json").write_text(json.dumps(self.meta, indent=2) + "\n")
@@ -175,25 +253,15 @@ class Session:
         force_rmtree(self.dir / "work")
 
     # ------------------------------------------------------------------ operations
-    def exec(self, command: str, profile: Profile, cancel=None) -> ExecOutcome:
-        self._require_open()
-        ws = GitWorkspace.open(self.workspace)
-        err = None
-        with self._locked(), self._sandbox(profile) as sb:
-            res = sb.run(command, cancel=cancel)
-            sb.freeze()
-            try:
-                final = manifest(sb.merged, in_scope=ws.in_scope, prune=ws.prune)
-            except CaptureError as e:
-                final, err = None, str(e)
-            finally:
-                sb.thaw()
-        ch = changes(self.base(), final) if final is not None else []
-        self.journal.append("exec", command=command, profile=profile.to_dict(), exit_code=res.exit_code,
-                            duration=res.duration, timed_out=res.timed_out, cancelled=res.cancelled,
-                            stdout=audit.cap(res.stdout), stderr=audit.cap(res.stderr),
-                            oom_kills=res.report.get("oom_kills", 0), staged=[list(c) for c in ch[:500]], staged_count=len(ch), capture_error=err)
-        return ExecOutcome(res, ch, err)
+    def exec(self, command: str, profile: Profile, net: list[str] = (), cancel=None) -> ExecOutcome:
+        """One command. ``net`` destinations are granted by the local operator for this execution only."""
+        authority = self.authority()
+        with self.live(profile, authority) as lv:
+            grant = None
+            if net:
+                req = authority.request(list(net), {"command": command}, requested_by=operator())
+                grant = authority.decide(req, operator(), True, "once", "granted on the command line")
+            return lv.run(command, grant=grant, cancel=cancel)
 
     def capture(self, profile: Profile | None = None) -> bundle.Bundle:
         """Build the change set for the current staged state (stored under bundles/<digest>)."""
@@ -227,8 +295,12 @@ class Session:
                             dropped=b.dropped)
         return b, text
 
-    def apply(self, digest: str) -> dict:
-        """Apply exactly the reviewed change set ``digest`` to the real workspace, then close the session."""
+    def apply(self, digest: str, approver: str | None = None, authority: Authority | None = None) -> dict:
+        """Apply exactly the reviewed change set ``digest`` to the real workspace, then close the session.
+
+        Applying is a persistent effect: the approver (by default the local operator) must hold ``apply``."""
+        approver = approver or operator()
+        (authority or self.authority()).require(approver, "apply")
         with self._locked():
             current = self.capture()
             if not current.manifest["ops"]:
@@ -241,7 +313,7 @@ class Session:
             except bundle.BundleError as e:
                 self.journal.append("changes.apply_refused", digest=current.digest, reason=str(e))
                 raise
-            self.journal.append("changes.applied", digest=current.digest, applied_by=operator(),
+            self.journal.append("changes.applied", digest=current.digest, applied_by=approver,
                                 ops=[[o["op"], o["path"]] for o in current.manifest["ops"]])
             self._set_state("applied")
         return {**result, "digest": current.digest}

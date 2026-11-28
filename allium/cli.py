@@ -1,6 +1,7 @@
 """`allium` command line.
 
-    allium exec [-C DIR] [--ro PATH] [--path DIR] [--env K=V] [--timeout S] [--memory M] -- COMMAND...
+    allium run [TASK] [-C DIR] [--model M] [--net HOST] [...]   the worker agent does TASK; changes stay staged
+    allium exec [-C DIR] [--net HOST] [--ro PATH] [--path DIR] [--env K=V] [--timeout S] [--memory M] -- CMD...
     allium diff [-C DIR]                  review the staged change set (prints its digest)
     allium apply DIGEST [-C DIR]          apply exactly that reviewed change set to the workspace
     allium discard [-C DIR]               drop the staged changes
@@ -101,7 +102,7 @@ def _cmd_exec(a) -> int:
     session, ws, warnings = Session.open(_workspace(a))
     for w in warnings:
         print(f"allium: note: {w} looks like a secret and is readable inside the sandbox", file=sys.stderr)
-    out = session.exec(command, profile)
+    out = session.exec(command, profile, net=a.net)
     r = out.result
     sys.stdout.write(r.stdout)
     if r.stdout_truncated:
@@ -110,6 +111,8 @@ def _cmd_exec(a) -> int:
     sys.stderr.write(r.stderr)
     if r.timed_out:
         sys.stderr.write(f"\nallium: stopped after {profile.timeout:.0f}s (--timeout)\n")
+    for refusal in out.net_refusals or []:
+        sys.stderr.write(f"\nallium: network refused: {refusal} (allow a host for one command with --net HOST)\n")
     if r.report.get("oom_kills"):
         sys.stderr.write(f"\nallium: the sandbox's memory limit ({_size(profile.memory_bytes())}, "
                          f"memory = {profile.memory!r}) killed {r.report['oom_kills']} process(es); raise it with "
@@ -122,6 +125,99 @@ def _cmd_exec(a) -> int:
     else:
         print(f"\nallium: {_summary(out.changes)}", file=sys.stderr)
     return 124 if r.timed_out else (r.exit_code if r.exit_code >= 0 else 128 - r.exit_code)
+
+
+def _caps_text(caps: list[str]) -> str:
+    return ", ".join(c.removeprefix("net:") + ("" if ":" in c.removeprefix("net:") else " (HTTPS/HTTP)")
+                     for c in caps)
+
+
+def _terminal_approver(tty: bool):
+    from .agent import sanitize
+
+    def approve(event: dict) -> dict:
+        if not tty:
+            return {"approved": False, "feedback": "no operator at a terminal to approve it"}
+        print("\n" + "-" * 72, file=sys.stderr)
+        print(f"The agent asks for network access, for one command:\n  {_caps_text(event['capabilities'])}",
+              file=sys.stderr)
+        print(f"Command (context only; what it does depends on the workspace):\n  {sanitize(event['command'])[:500]}",
+              file=sys.stderr)
+        if event.get("reason"):
+            print(f"The agent's reason (unverified): {sanitize(event['reason'])[:500]!r}", file=sys.stderr)
+        print("Anything sent there can include workspace contents.", file=sys.stderr)
+        answer = input("Allow? [o]nce / [s]ession / [N]o: ").strip().lower()
+        if answer in ("o", "once", "s", "session", "y", "yes"):
+            return {"approved": True, "scope": "session" if answer.startswith("s") else "once", "feedback": ""}
+        return {"approved": False, "feedback": input("Reason (optional, shown to the agent): ").strip() or "declined"}
+    return approve
+
+
+def _render(e: dict) -> None:
+    from .agent import sanitize
+
+    if e.get("type") == "tool_call":
+        args = e.get("args") or {}
+        shown = args.get("command") or args.get("path") or ""
+        net = f"  [network: {', '.join(args['network'])}]" if args.get("network") else ""
+        print(f"→ {e.get('name')} {sanitize(str(shown))[:200]}{net}", file=sys.stderr, flush=True)
+    elif e.get("type") == "tool_result":
+        lines = sanitize(str(e.get("result") or "")).strip().splitlines()
+        print("  " + " | ".join(lines[:3])[:200], file=sys.stderr, flush=True)
+
+
+def _cmd_run(a) -> int:
+    from .agent import make_llm, sanitize
+    from .run import RunUI, execute
+
+    task = " ".join(a.task).strip() or (input("Task: ").strip() if sys.stdin.isatty() else "")
+    if not task:
+        raise AlliumError("usage: allium run TASK")
+    profile = _profile(a)
+    llm = make_llm(a.model)
+    tty = sys.stdin.isatty()
+
+    def resume() -> str | None:
+        if not tty:
+            return None
+        g = input("\ninterrupted. Guidance to continue with (empty line to stop): ").strip()
+        return g or None
+
+    r = execute(_workspace(a), task, llm, profile, RunUI(approve=_terminal_approver(tty), event=_render,
+                                                           resume=resume), net=a.net, model_label=a.model)
+    print("\n" + sanitize(r.summary).strip())
+    if r.error:
+        print(f"\nallium: the agent stopped with an error: {r.error}", file=sys.stderr)
+    if r.capture_error:
+        print(f"\nallium: changes are staged but cannot be summarised: {r.capture_error}", file=sys.stderr)
+        return 1
+    print(f"\nallium: {_summary(r.changes)}", file=sys.stderr)
+    if r.changes and tty:
+        return _review_and_apply(r.session)
+    return 1 if r.error else 0
+
+
+def _review_and_apply(session) -> int:
+    while True:
+        choice = input("[d]iff  [a]pply  [k]eep staged  [x] discard? ").strip().lower()[:1]
+        if choice == "d":
+            b, text = session.review()
+            sys.stdout.write(text)
+            print(f"\nchange set {b.digest}")
+        elif choice == "a":
+            b, text = session.review()
+            sys.stdout.write(text)
+            if input(f"\nApply change set {b.digest[:16]} to {session.workspace}? [y/N] ").strip().lower() == "y":
+                r = session.apply(b.digest)
+                print(f"applied change set {r['digest'][:16]} ({r['ops']} change(s))")
+                return 0
+        elif choice == "x":
+            session.discard()
+            print("discarded")
+            return 0
+        elif choice in ("k", ""):
+            print("kept staged: review later with `allium diff`, then `allium apply DIGEST`")
+            return 0
 
 
 def _cmd_diff(a) -> int:
@@ -195,8 +291,14 @@ def _show_journal(path: Path, a, verify) -> int:
             continue
         d = rec["data"]
         when = time.strftime("%H:%M:%S", time.localtime(rec["ts"]))
-        summary = (d.get("command") or (d.get("digest") or "")[:16] or d.get("workspace") or d.get("op")
-                   or d.get("name") or d.get("rule") or d.get("status") or "")
+        summary = (d.get("command") or (d.get("digest") or "")[:16] or d.get("workspace") or d.get("task")
+                   or " ".join(d.get("capabilities") or d.get("granted") or [])
+                   or (f"{d['host']}:{d['port']}" if "host" in d else "") or d.get("name") or d.get("status") or "")
+        if rec["kind"] == "capability.decided":
+            summary = (f"{'granted' if d['approved'] else 'refused'} by {d['approver']}"
+                       + (f" ({d['scope']})" if d["approved"] else f": {d['reason']}"))
+        elif rec["kind"] == "net.refused":
+            summary += f"  {d['reason']}"
         if rec["kind"] == "exec":
             summary += f"  -> exit {d['exit_code']}, {d.get('staged_count', 0)} staged"
         print(f"{rec['seq']:>4} {when} {rec['actor']:<16} {rec['kind']:<22} {summary}")
@@ -212,6 +314,19 @@ def build_parser() -> argparse.ArgumentParser:
     def ws_arg(sp):
         sp.add_argument("-C", metavar="DIR", help="the Git workspace (default: the current directory)")
 
+    rn = sub.add_parser("run", help="the worker agent does TASK in the staged sandbox; changes stay staged")
+    ws_arg(rn)
+    rn.add_argument("task", nargs="*", help="what to do, e.g. \"make the failing tests pass\"")
+    rn.add_argument("--model", default="co/gemini-4-hydrogen", help="ConnectOnion model id")
+    rn.add_argument("--net", action="append", default=[], metavar="HOST",
+                    help="allow outbound HTTP/HTTPS to HOST for the whole run, without asking")
+    for flag, kw in (("--ro", dict(action="append", default=[], metavar="PATH")),
+                     ("--path", dict(action="append", default=[], metavar="DIR")),
+                     ("--env", dict(action="append", default=[], metavar="NAME=VALUE")),
+                     ("--timeout", dict(type=float)), ("--memory", dict())):
+        rn.add_argument(flag, **kw)
+    rn.set_defaults(fn=_cmd_run)
+
     x = sub.add_parser("exec", help="run a command in the staged sandbox; changes stay staged")
     ws_arg(x)
     x.add_argument("--ro", action="append", default=[], metavar="PATH", help="share PATH read-only (e.g. a toolchain)")
@@ -219,6 +334,8 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--env", action="append", default=[], metavar="NAME=VALUE", help="set a variable inside")
     x.add_argument("--timeout", type=float, help="seconds before the command is stopped (default 600)")
     x.add_argument("--memory", help='memory budget for the session: "50%%" of RAM (default) or e.g. "6G"')
+    x.add_argument("--net", action="append", default=[], metavar="HOST",
+                   help="allow outbound HTTP/HTTPS to HOST for this command (e.g. pypi.org)")
     x.add_argument("--json", action="store_true", help="a JSON summary on stderr")
     x.add_argument("command", nargs=argparse.REMAINDER)
     x.set_defaults(fn=_cmd_exec)
