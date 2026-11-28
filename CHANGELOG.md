@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `allium run` shows connections it blocked while a command ran, as `exec` and `serve` do.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added

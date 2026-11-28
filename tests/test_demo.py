@@ -18,7 +18,7 @@ def test_demo_fails_until_fixed(tmp_path):
     repo = tmp_path / "demo"
     out = subprocess.run(["sh", str(DEMO / "setup.sh"), str(repo)], capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
-    assert (repo / ".git").is_dir() and (repo / "requirements-dev.txt").read_text().strip() == "pytest"
+    assert (repo / ".git").is_dir() and (repo / "requirements-dev.txt").read_text().split() == ["pytest", "./tools/devhelpers"]
     assert _pytest(repo) != 0
     slug = repo / "slug.py"
     slug.write_text(slug.read_text().replace('"_".join(words)', '"-".join(w.lower() for w in words)'))

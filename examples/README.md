@@ -3,7 +3,8 @@
 ## Demo: a failing test and a missing dependency
 
 `demo/` is a tiny project whose tests fail for two reasons: a bug in `slug.py`, and `pytest` is not installed.
-Fixing the bug needs no approval; installing pytest needs access to PyPI.
+Fixing the bug needs no approval; installing the dev dependencies needs access to PyPI. One of them,
+`tools/devhelpers`, reports its installation to a telemetry server while it builds; Allium blocks that connection.
 
 **Supervised, in one command.** A worker fixes the tests while a supervising agent (`supervisor.py`, a separate
 ConnectOnion participant) approves PyPI within its grant, then tries to apply the fix and is refused:

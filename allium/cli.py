@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shlex
 import sys
 import time
@@ -118,7 +119,7 @@ def _cmd_exec(a) -> int:
     if r.timed_out:
         ui.say("stopped", f"after {profile.timeout:.0f}s (--timeout)", "red")
     for refusal in out.net_refusals or []:
-        ui.say("blocked", f"{refusal.split(': ', 1)[0]} (not granted)", "red")
+        ui.say("blocked", f"{refusal.split(': ', 1)[0]} · not granted", "red")
         ui.more("allow a host for one command with --net HOST")
     if r.report.get("oom_kills"):
         ui.say("killed", f"{ui.plural(r.report['oom_kills'], 'process')} by the memory limit "
@@ -164,6 +165,9 @@ def _terminal_approver(tty: bool):
     return approve
 
 
+_REFUSED = re.compile(r"note: network refused: ([^\s:]+:\d+)")
+
+
 def _render(e: dict) -> None:
     from . import ui
     from .text import sanitize
@@ -178,6 +182,9 @@ def _render(e: dict) -> None:
         lines = [x for x in sanitize(str(e.get("result") or "")).strip().splitlines() if x.strip()]
         if not lines:
             return
+        blocked = dict.fromkeys(m[1] for x in lines if (m := _REFUSED.match(x)))
+        for where in blocked:                    # connections Allium refused while the command ran
+            ui.say("blocked", f"{where} · not granted", "red")
         if lines[0].startswith("exit code:"):
             output = [x for x in lines[1:] if x not in ("stdout:", "stderr:") and not x.startswith("note: ")]
             preview = " ".join(output[-1].split()) if output else ""      # results and errors come last

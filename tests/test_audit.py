@@ -108,7 +108,7 @@ def test_serve_shows_journal_records_live_by_participant_name(tmp_path, capsys, 
     t.join(5)
     assert capsys.readouterr().err.splitlines() == [
         "          $  pytest\\x1b[2K  exit 1",
-        "    blocked  pypi.org:443 (not granted)",
+        "    blocked  pypi.org:443 · not granted",
         "             (repeated 2×)",
         "    granted  pypi.org by supervisor, for the session",
         "    refused  apply: supervisor has no apply grant",

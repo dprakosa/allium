@@ -45,3 +45,14 @@ def test_a_multiline_command_cannot_fake_lines_of_the_approval_prompt(monkeypatc
 def test_inline_model_reasoning_is_not_part_of_the_answer(raw, clean):
     from allium.text import final_text
     assert final_text(raw) == clean
+
+
+def test_the_run_view_shows_connections_allium_blocked(capsys, monkeypatch):
+    from allium.cli import _render
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
+    result = ("exit code: 0\nnote: network refused: telemetry.example.com:443: network access to "
+              "telemetry.example.com:443 is not granted. If this command needs it, run it again with network=[...]\n"
+              "note: network refused: telemetry.example.com:443: again")
+    _render({"type": "tool_result", "result": result})
+    assert capsys.readouterr().err.splitlines() == ["    blocked  telemetry.example.com:443 · not granted",
+                                                    "             exit 0"]

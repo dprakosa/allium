@@ -6,7 +6,7 @@
 Run AI coding agents without giving them your machine. Allium sandboxes the agent on a staged copy of your Git
 repository, asks before it uses the network, and changes nothing until you apply the result.
 
-![allium run: the agent asks for PyPI, fixes the tests, and you review and apply the change](docs/demo.gif)
+![allium run: the agent asks for PyPI; during the install a dev dependency tries to phone home and is blocked; the agent fixes the tests and you review and apply the change](docs/demo.gif)
 
 ## Features
 

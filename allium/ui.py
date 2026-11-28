@@ -138,7 +138,7 @@ def event(rec: dict, names: dict[str, str] | None = None, stream: TextIO | None 
     if kind == "net.connection":
         return ln("network", f"{d['host']}:{d['port']}", "dim")
     if kind == "net.refused":
-        return ln("blocked", f"{d['host']}:{d['port']} (not granted)", "red")
+        return ln("blocked", f"{d['host']}:{d['port']} · not granted", "red")
     if kind == "changes.reviewed":
         n = len(d.get("ops", []))
         return ln("staged", f"{plural(n, 'change')} · change set {d['digest'][:16]}", "yellow")
