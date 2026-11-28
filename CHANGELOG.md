@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-29
+
 ### Added
 
 - `allium run`: a ConnectOnion worker agent that works in the sandbox and asks before using the network.
@@ -16,8 +18,11 @@ All notable changes to this project are documented here. The format follows
 - `allium serve`: remote ConnectOnion participants (configured by address) drive the worker; their approvals take
   effect only within their grants, and applying needs the `apply` grant. `examples/supervisor.py` is a complete
   supervising participant; `examples/demo` is a demo repository for the whole workflow.
-- `allium log`: hash-chained journal with verification.
+- `allium log`: hash-chained journal with verification; `--verify` prints the head hash to keep.
 - `allium doctor`: prerequisite checks and cleanup.
+- Models: ConnectOnion's `co/` models, or Gemini and Gemma with a Google AI Studio key; rate limits are waited out.
+- One terminal style across commands; `allium serve` shows the journal live, with participants by name.
+- `allium --version`.
 
 ### Security
 
@@ -33,11 +38,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The Python distribution is named `allium-sandbox` to avoid the unrelated `allium` and `allium-cli` projects on
+  PyPI. The import package and executable remain `allium`.
 - Renamed from ShellGuard and rewritten. The previous prototype is preserved at the tag `v0.1-study`.
 
 ## [0.1.0] - 2026-11-27
 
 ShellGuard prototype (superseded).
 
-[Unreleased]: https://github.com/dprakosa/allium/compare/v0.1-study...main
+[Unreleased]: https://github.com/dprakosa/allium/compare/v0.2.0...main
+[0.2.0]: https://github.com/dprakosa/allium/compare/v0.1-study...v0.2.0
 [0.1.0]: https://github.com/dprakosa/allium/tree/v0.1-study
