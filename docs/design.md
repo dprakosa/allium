@@ -1,8 +1,9 @@
 # ShellGuard design (v0.2 target)
 
-**Status:** agreed direction. P0 (research code out) is done. **P1a (security spikes) is done;** the results and the
-decisions that need review are in [`docs/spikes/p1a-report.md`](spikes/p1a-report.md), and this document reflects
-them. Nothing beyond P0 is implemented in the package yet. The current code still matches the v0.1 README.
+**Status:** agreed direction. P0 (research code out) and P1a (security spikes,
+[`docs/spikes/p1a-report.md`](spikes/p1a-report.md)) are done. **P1b (the sandbox core) is implemented and waiting
+for review:** `shellguard exec | diff | apply | discard | log | doctor` on ordinary Git workspaces. The v0.1 nginx
+agent stack still exists beside it (and its README section); P2 replaces it with the new agent loop.
 
 ShellGuard is a policy-enforced shell runtime for autonomous agents:
 - An agent works autonomously inside a kernel-enforced sandbox on your workspace.
@@ -187,6 +188,17 @@ helpers inherited the controller's environment, so an `LD_PRELOAD` reached them;
   directories, and overlayfs creates its work directory with mode `000`.
 - Background processes may outlive a command, but never the session. The session slice carries aggregate limits,
   and teardown kills everything.
+- **The memory budget scales with the machine** (P1 finding F-3: v0.1's fixed 256 MiB per command OOM-killed
+  ordinary tools such as `awk` on a host with gigabytes free).
+  - The default is half of physical RAM for everything a session starts, so the host always keeps the other half.
+    A single command may use the whole budget.
+  - Swap is disabled inside the sandbox, so a runaway cannot push the host into swap thrash.
+  - Override with `[limits] memory = "6G"` (or a percentage) or `--memory`. `doctor` prints the effective budget.
+  - **No soft limit (`MemoryHigh`).** Tried in P1b: without swap, anonymous memory cannot be reclaimed, so a soft
+    limit throttled a runaway into a stall until the timeout instead of a prompt kill. `MemoryMax` already reclaims
+    page cache before it kills anything.
+  - An OOM kill is reported with the limit and how to raise it, and the journal records it.
+  - Task limit: 4096 per session (threads count; parallel builds and JVMs use many).
 - The v0.1 claim "nothing outlives its command" goes. It existed so that the broker could own the daemons.
 
 **Network.** The sandbox has its own network namespace containing only `lo`. That also blocks the host's
@@ -377,7 +389,8 @@ Git-style diffs remain the **human review representation**. The **approval binds
 - **"Before" states come from the session-start manifest**, never from a re-read. If the real file no longer matches
   at capture, capture raises a conflict instead of adopting the user's edit as "before".
 - **Capture fails closed on unreadable entries.** An agent can make its staged directories untraversable. Silently
-  skipping them would turn a subtree into deletions, so capture stops and names the paths.
+  skipping them would turn a subtree into deletions, so capture stops and names the paths. (`exec` itself still
+  succeeds and shows its output; only its change summary, review and apply refuse until the permissions are fixed.)
 - **A directory that holds files outside the change set cannot be replaced.** If the agent turns `dir/` into a file
   while `dir/` holds an ignored file, building the bundle raises a scope conflict before anyone is asked to approve.
 - Hashes are computed over **the stored copies**, never over a second read.
@@ -704,9 +717,9 @@ Each phase stops for review.
       property-based tests.
     - **Decision:** A or B.
   - **S3: proxy.** The fd plumbing into the netns, plus a test for every row in §5.
-- **P1b, sandbox core.**
-  - The `SandboxProfile`, the allowlisted host view, the constructed environment, and staging with bundles (merged-view
-    capture, Git scope).
+- **P1b, sandbox core. Implemented; waiting for review.**
+  - The profile (operator config then flags), the allowlisted host view, the constructed environment, and staging with
+    change bundles (merged-view capture, Git scope).
   - Fixes for F-1 (helper environments) and F-2 (init's start signal).
   - New dependencies: `dulwich` and `pathspec` (runtime), `hypothesis` (dev).
   - One seccomp profile, no strace, session-slice limits, XDG state.

@@ -44,7 +44,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from .. import config
+from .. import config, hostcmd
 from ..errors import EnvFailure, SandboxUnavailable
 from . import denials, rootfs, seccomp, systemd
 from .result import ExecResult
@@ -54,8 +54,7 @@ SCENARIO_ROOT = Path(__file__).resolve().parent.parent / "scenarios"
 INIT_TEMPLATE = """#!/bin/sh
 # ShellGuard environment init (PID 2; bwrap is PID 1).
 exec >>/var/log/boot.log 2>&1
-read -r _ <&{go_fd} || {{ echo "[boot] no start signal"; exit 1; }}
-exec {go_fd}<&-
+read -r _ < /proc/self/fd/{go_fd} || {{ echo "[boot] no start signal"; exit 1; }}
 echo "[boot] $(date -u +%Y-%m-%dT%H:%M:%SZ) web01 starting"
 mkdir -p /run/nginx /var/log/nginx /var/lib/nginx/tmp
 for s in /sg/services.d/*.sh; do
@@ -70,18 +69,12 @@ exec sleep 2147483647
 
 
 def host_env() -> dict[str, str]:
-    """Minimal environment for every process we start on the way into the sandbox.
+    """Environment for every process started on the way into the sandbox (see ``shellguard.hostcmd``).
 
-    bwrap's own PID 1 stays visible inside the sandbox's PID namespace, and its
-    /proc/1/environ is readable there (same uid). `--clearenv` only clears the
-    *child's* environment, so anything we pass to bwrap is readable by the agent.
-    Only what systemd-run needs to reach the user manager is passed through.
-    """
-    env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
-    for k in ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"):
-        if k in os.environ:
-            env[k] = os.environ[k]
-    return env
+    bwrap's own PID 1 stays visible inside the sandbox's PID namespace, and its /proc/1/environ is readable there
+    (same uid). ``--clearenv`` only clears the *child's* environment, so anything passed to bwrap is readable by the
+    agent."""
+    return hostcmd.host_env()
 
 
 def _new_run_id() -> str:
@@ -107,10 +100,16 @@ class _CappedReader(threading.Thread):
         return self.buf.decode("utf-8", errors="replace")
 
 
-class Environment:
-    def __init__(self, run_id: str, scenario: str, cfg: config.SandboxConfig):
+class Sandbox:
+    """A running bubblewrap sandbox in its own systemd slice. Commands join it through the namespace launcher.
+
+    Subclasses provide ``_prepare`` (host-side run directory) and ``_bwrap_args`` (the mount view)."""
+
+    seccomp_profile = "service"        # applied by bwrap to the sandbox's init
+    lower_port_floor = False           # legacy nginx binds :80 unprivileged
+
+    def __init__(self, run_id: str, cfg: config.SandboxConfig):
         self.run_id = run_id
-        self.scenario = scenario
         self.cfg = cfg
         self.slice = f"{config.SLICE_PREFIX}-{run_id}.slice"
         self.env_unit = f"{config.SLICE_PREFIX}-{run_id}-env.scope"
@@ -125,127 +124,41 @@ class Environment:
 
     # ------------------------------------------------------------------ paths
     @property
-    def config_dir(self) -> Path:
-        """Host-side directory mounted read-only at /etc/nginx. Only the broker writes here."""
-        return self.run_dir / "etc-nginx"
-
-    @property
     def log_dir(self) -> Path:
         return self.run_dir / "varlog"
-
-    @property
-    def stage_dir(self) -> Path:
-        """Host-side staging copy, mounted read-only at /etc/nginx.staged for dry-run `nginx -t`."""
-        return self.run_dir / "stage"
-
-    def scenario_spec(self) -> dict:
-        return json.loads((SCENARIO_ROOT / self.scenario / "scenario.json").read_text())
 
     def on_teardown(self, fn: Callable[[], None]) -> None:
         self._on_teardown.append(fn)
 
-    @classmethod
-    def attach(cls, run_id: str, pid: int, scenario: str, cfg: config.SandboxConfig | None = None) -> Environment:
-        """A non-owning handle on a running environment (used by the broker process).
-
-        It can exec commands but never tears the environment down."""
-        env = cls(run_id, scenario, cfg or config.SandboxConfig())
-        env.pid = pid
-        env._owner = False
-        if not Path(f"/proc/{pid}/ns/net").exists():
-            raise EnvFailure(f"environment {run_id} (pid {pid}) is not running")
-        return env
-
     # --------------------------------------------------------------- creation
-    @classmethod
-    def create(cls, scenario: str = "baseline", cfg: config.SandboxConfig | None = None) -> Environment:
-        cfg = cfg or config.SandboxConfig()
-        base = rootfs.require_built()
-        systemd.require("bwrap", "sudo apt install bubblewrap")
-        systemd.require("systemd-run", "install systemd")
-        env = cls(_new_run_id(), scenario, cfg)
-        atexit.register(env.teardown)
-        try:
-            env._prepare(base)
-            env._start(base)
-        except BaseException:
-            env.teardown()
-            raise
-        return env
+    def _init_script(self, go_fd: int) -> str:
+        return INIT_TEMPLATE.format(go_fd=go_fd)
 
-    def _prepare(self, base: Path) -> None:
-        src = SCENARIO_ROOT / self.scenario
-        if not (src / "scenario.json").exists():
-            raise EnvFailure(f"unknown scenario {self.scenario!r} (no {src}/scenario.json)")
-        self.run_dir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.run_dir.mkdir(mode=0o700)
-        # Who owns this run: cleanup only ever removes runs whose owner is gone.
-        (self.run_dir / "owner.json").write_text(json.dumps(_process_identity(os.getpid())))
-        # /etc/nginx: the distro defaults, overlaid with the scenario's files.
-        shutil.copytree(base / "etc" / "nginx", self.config_dir, symlinks=True)
-        shutil.copytree(src / "nginx", self.config_dir, symlinks=True, dirs_exist_ok=True)
-        self.stage_dir.mkdir()
-        (self.log_dir / "nginx").mkdir(parents=True)
-        varlib = self.run_dir / "varlib"
-        (varlib / "tmp").mkdir(parents=True)
-        os.symlink("/var/log/nginx", varlib / "logs")  # nginx's compiled-in prefix/logs
-        if (src / "www").exists():
-            shutil.copytree(src / "www", self.run_dir / "www", symlinks=True)
-        else:
-            (self.run_dir / "www").mkdir()
-        sg = self.run_dir / "sg"
-        (sg / "services.d").mkdir(parents=True)
-        if (src / "services.d").exists():
-            shutil.copytree(src / "services.d", sg / "services.d", dirs_exist_ok=True)
-        if (src / "sg").exists():
-            shutil.copytree(src / "sg", sg, dirs_exist_ok=True)
+    def _bwrap_args(self, info_fd: int, seccomp_fd: int) -> list[str]:
+        raise NotImplementedError
 
-    def _bwrap_args(self, base: Path, info_fd: int, seccomp_fd: int) -> list[str]:
-        """bwrap options, passed over a pipe with `--args FD` so the sandbox's
-        /proc/1/cmdline does not reveal host paths."""
-        el = self.cfg.env_limits
-        rd = self.run_dir
-        return [
-            "--unshare-all", "--die-with-parent", "--new-session",
-            "--clearenv", "--setenv", "PATH", "/usr/sbin:/usr/bin:/sbin:/bin",
-            "--hostname", self.cfg.hostname,
-            "--ro-bind", str(base), "/",
-            "--proc", "/proc",
-            "--dev", "/dev",
-            "--size", str(el.tmp_size_bytes), "--tmpfs", "/tmp",
-            "--size", str(el.run_size_bytes), "--tmpfs", "/run",
-            "--bind", str(rd / "varlog"), "/var/log",
-            "--bind", str(rd / "varlib"), "/var/lib/nginx",
-            "--ro-bind", str(self.config_dir), "/etc/nginx",
-            "--ro-bind", str(self.stage_dir), "/etc/nginx.staged",
-            "--ro-bind", str(rd / "www"), "/srv/www",
-            "--ro-bind", str(rd / "sg"), "/sg",
-            "--info-fd", str(info_fd),
-            "--seccomp", str(seccomp_fd),
-        ]
-
-    def _start(self, base: Path) -> None:
+    def _start(self) -> None:
         el = self.cfg.env_limits
         info_r, info_w = os.pipe()
         go_r, go_w = os.pipe()
         sc_r, sc_w = os.pipe()
         args_r, args_w = os.pipe()
-        prog = seccomp.export_bpf("service")
+        prog = seccomp.export_bpf(self.seccomp_profile)
         os.write(sc_w, prog)
         os.close(sc_w)
-        (self.run_dir / "sg" / "init.sh").write_text(INIT_TEMPLATE.format(go_fd=go_r))
+        (self.run_dir / "sg" / "init.sh").write_text(self._init_script(go_r))
         argv = systemd.scope_argv(
             unit=self.env_unit, slice_=self.slice, memory_max=el.memory_max,
             tasks_max=el.tasks_max, cpu_quota=el.cpu_quota, runtime_max_sec=el.runtime_max_sec,
         ) + ["bwrap", "--args", str(args_r), "/bin/sh", "/sg/init.sh"]
-        blob = b"".join(a.encode() + b"\0" for a in self._bwrap_args(base, info_w, sc_r))
+        blob = b"".join(a.encode() + b"\0" for a in self._bwrap_args(info_w, sc_r))
         if len(blob) > 60000:
             raise EnvFailure("bwrap argument list too large for a pipe")
         os.write(args_w, blob)
         os.close(args_w)
-        self._bwrap = subprocess.Popen(
+        self._bwrap = hostcmd.popen(
             argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-            pass_fds=(info_w, go_r, sc_r, args_r), env=host_env(),
+            pass_fds=(info_w, go_r, sc_r, args_r),
         )
         for fd in (info_w, go_r, sc_r, args_r):
             os.close(fd)
@@ -257,13 +170,13 @@ class Environment:
         time.sleep(0.05)
         if self._bwrap.poll() is not None:
             raise EnvFailure(f"bubblewrap exited during setup: {self._bwrap.stderr.read().decode().strip()}")
-        r = subprocess.run(
-            [sys.executable, "-I", "-m", "shellguard.sandbox.launch", "sysctl", "--pid", str(self.pid)],
-            capture_output=True, text=True, env=host_env(),
-        )
-        if r.returncode != 0:
-            raise SandboxUnavailable(f"could not configure the environment network namespace: {r.stderr.strip()}",
-                                     "check that unprivileged user namespaces are enabled")
+        if self.cfg.slice_memory_max or self.cfg.slice_tasks_max:
+            systemd.set_slice_limits(self.slice, self.cfg.slice_memory_max, self.cfg.slice_tasks_max)
+        if self.lower_port_floor:
+            r = hostcmd.run([sys.executable, "-I", "-m", "shellguard.sandbox.launch", "sysctl", "--pid", str(self.pid)])
+            if r.returncode != 0:
+                raise SandboxUnavailable(f"could not configure the environment network namespace: {r.stderr.strip()}",
+                                         "check that unprivileged user namespaces are enabled")
         os.write(go_w, b"go\n")
         os.close(go_w)
         self._wait_ready()
@@ -304,10 +217,6 @@ class Environment:
         return p.read_text(errors="replace") if p.exists() else ""
 
     # -------------------------------------------------------------- execution
-    def service_command(self, command, audit, *, reap=True) -> ExecResult:
-        audit.append("service.command", command=command)
-        return self.exec(command, profile="service", reap=reap)
-
     def exec(
         self,
         command: str,
@@ -316,6 +225,8 @@ class Environment:
         limits: config.Limits | None = None,
         cancel: Callable[[], bool] | None = None,
         reap: bool = True,
+        env: dict[str, str] | None = None,
+        cwd: str | None = None,
     ) -> ExecResult:
         """Run ``/bin/sh -c command`` inside the environment, fully confined.
 
@@ -331,7 +242,7 @@ class Environment:
             self._counter += 1
             tag = "svc" if not reap else profile
             unit = f"{config.SLICE_PREFIX}-{self.run_id}-{tag}{os.getpid()}x{self._counter}.scope"
-        tracer = shutil.which("strace", path=host_env()["PATH"]) if profile == "agent" else None
+        tracer = shutil.which("strace", path=hostcmd.PATH) if profile == "agent" else None
         if profile == "agent" and not tracer:
             raise EnvFailure("strace is required for kernel denial reporting")
         rep_r, rep_w = os.pipe()
@@ -352,12 +263,14 @@ class Environment:
             "--pid", str(self.pid), "--profile", profile, "--report-fd", str(rep_w),
             "--cpu-seconds", str(lim.cpu_seconds), "--fsize", str(lim.file_size_bytes),
             "--nofile", str(lim.open_files),
+            *(["--cwd", cwd] if cwd else []),
+            *[f"--env={k}={v}" for k, v in (env or {}).items()],
             "--", "/bin/sh", "-c", command,
         ]
         start = time.monotonic()
         try:
-            proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, pass_fds=pass_fds, env=host_env())
+            proc = hostcmd.popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, pass_fds=pass_fds)
         except OSError:
             os.close(rep_r)
             if observer:
@@ -444,6 +357,26 @@ class Environment:
                 time.sleep(0.02)
         return count
 
+    # ----------------------------------------------------------------- freezer
+    def _cgroup(self) -> Path:
+        cg = systemd.control_group(self.slice)
+        if not cg:
+            raise EnvFailure(f"no cgroup for {self.slice}")
+        return Path("/sys/fs/cgroup") / cg.lstrip("/")
+
+    def freeze(self, timeout: float = 5.0) -> None:
+        """Stop every process in the sandbox (cgroup v2 freezer), e.g. while its files are captured."""
+        cg = self._cgroup()
+        (cg / "cgroup.freeze").write_text("1")
+        deadline = time.monotonic() + timeout
+        while "frozen 1" not in (cg / "cgroup.events").read_text():
+            if time.monotonic() > deadline:
+                raise EnvFailure("the sandbox did not freeze")
+            time.sleep(0.01)
+
+    def thaw(self) -> None:
+        (self._cgroup() / "cgroup.freeze").write_text("0")
+
     # --------------------------------------------------------------- teardown
     def is_running(self) -> bool:
         if self._torn_down:
@@ -483,11 +416,120 @@ class Environment:
         except Exception:
             pass
 
-    def __enter__(self) -> Environment:
+    def __enter__(self) -> Sandbox:
         return self
 
     def __exit__(self, *exc) -> None:
         self.teardown()
+
+
+class Environment(Sandbox):
+    """v0.1's disposable nginx machine (legacy; replaced by the workspace sandbox in P2)."""
+
+    lower_port_floor = True
+
+    def __init__(self, run_id: str, scenario: str, cfg: config.SandboxConfig):
+        super().__init__(run_id, cfg)
+        self.scenario = scenario
+        self._base: Path | None = None
+
+    @property
+    def config_dir(self) -> Path:
+        """Host-side directory mounted read-only at /etc/nginx. Only the broker writes here."""
+        return self.run_dir / "etc-nginx"
+
+    @property
+    def stage_dir(self) -> Path:
+        """Host-side staging copy, mounted read-only at /etc/nginx.staged for dry-run `nginx -t`."""
+        return self.run_dir / "stage"
+
+    def scenario_spec(self) -> dict:
+        return json.loads((SCENARIO_ROOT / self.scenario / "scenario.json").read_text())
+
+    @classmethod
+    def attach(cls, run_id: str, pid: int, scenario: str, cfg: config.SandboxConfig | None = None) -> Environment:
+        """A non-owning handle on a running environment (used by the broker process).
+
+        It can exec commands but never tears the environment down."""
+        env = cls(run_id, scenario, cfg or config.SandboxConfig())
+        env.pid = pid
+        env._owner = False
+        if not Path(f"/proc/{pid}/ns/net").exists():
+            raise EnvFailure(f"environment {run_id} (pid {pid}) is not running")
+        return env
+
+    @classmethod
+    def create(cls, scenario: str = "baseline", cfg: config.SandboxConfig | None = None) -> Environment:
+        cfg = cfg or config.SandboxConfig()
+        base = rootfs.require_built()
+        systemd.require("bwrap", "sudo apt install bubblewrap")
+        systemd.require("systemd-run", "install systemd")
+        env = cls(_new_run_id(), scenario, cfg)
+        env._base = base
+        atexit.register(env.teardown)
+        try:
+            env._prepare(base)
+            env._start()
+        except BaseException:
+            env.teardown()
+            raise
+        return env
+
+    def _prepare(self, base: Path) -> None:
+        src = SCENARIO_ROOT / self.scenario
+        if not (src / "scenario.json").exists():
+            raise EnvFailure(f"unknown scenario {self.scenario!r} (no {src}/scenario.json)")
+        self.run_dir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.run_dir.mkdir(mode=0o700)
+        # Who owns this run: cleanup only ever removes runs whose owner is gone.
+        (self.run_dir / "owner.json").write_text(json.dumps(_process_identity(os.getpid())))
+        # /etc/nginx: the distro defaults, overlaid with the scenario's files.
+        shutil.copytree(base / "etc" / "nginx", self.config_dir, symlinks=True)
+        shutil.copytree(src / "nginx", self.config_dir, symlinks=True, dirs_exist_ok=True)
+        self.stage_dir.mkdir()
+        (self.log_dir / "nginx").mkdir(parents=True)
+        varlib = self.run_dir / "varlib"
+        (varlib / "tmp").mkdir(parents=True)
+        os.symlink("/var/log/nginx", varlib / "logs")  # nginx's compiled-in prefix/logs
+        if (src / "www").exists():
+            shutil.copytree(src / "www", self.run_dir / "www", symlinks=True)
+        else:
+            (self.run_dir / "www").mkdir()
+        sg = self.run_dir / "sg"
+        (sg / "services.d").mkdir(parents=True)
+        if (src / "services.d").exists():
+            shutil.copytree(src / "services.d", sg / "services.d", dirs_exist_ok=True)
+        if (src / "sg").exists():
+            shutil.copytree(src / "sg", sg, dirs_exist_ok=True)
+
+    def _bwrap_args(self, info_fd: int, seccomp_fd: int) -> list[str]:
+        """bwrap options, passed over a pipe with `--args FD` so the sandbox's
+        /proc/1/cmdline does not reveal host paths."""
+        el = self.cfg.env_limits
+        rd = self.run_dir
+        base = self._base
+        return [
+            "--unshare-all", "--die-with-parent", "--new-session",
+            "--clearenv", "--setenv", "PATH", "/usr/sbin:/usr/bin:/sbin:/bin",
+            "--hostname", self.cfg.hostname,
+            "--ro-bind", str(base), "/",
+            "--proc", "/proc",
+            "--dev", "/dev",
+            "--size", str(el.tmp_size_bytes), "--tmpfs", "/tmp",
+            "--size", str(el.run_size_bytes), "--tmpfs", "/run",
+            "--bind", str(rd / "varlog"), "/var/log",
+            "--bind", str(rd / "varlib"), "/var/lib/nginx",
+            "--ro-bind", str(self.config_dir), "/etc/nginx",
+            "--ro-bind", str(self.stage_dir), "/etc/nginx.staged",
+            "--ro-bind", str(rd / "www"), "/srv/www",
+            "--ro-bind", str(rd / "sg"), "/sg",
+            "--info-fd", str(info_fd),
+            "--seccomp", str(seccomp_fd),
+        ]
+
+    def service_command(self, command, audit, *, reap=True) -> ExecResult:
+        audit.append("service.command", command=command)
+        return self.exec(command, profile="service", reap=reap)
 
 
 def _process_identity(pid: int) -> dict:

@@ -1,5 +1,16 @@
 """`shellguard` command line.
 
+Staged workspace (v0.2):
+
+    shellguard exec [-C DIR] [--ro PATH] [--path DIR] [--env K=V] [--timeout S] -- COMMAND...
+    shellguard diff [-C DIR]                  review the staged change set (prints its digest)
+    shellguard apply DIGEST [-C DIR]          apply exactly that reviewed change set to the workspace
+    shellguard discard [-C DIR]               drop the staged changes
+    shellguard log [SESSION] [--verify]       the session journal
+    shellguard doctor [--fix]                 prerequisites (and clean up after crashed runs)
+
+Legacy v0.1 nginx demo (replaced in the next phases):
+
 ShellGuard is served with ConnectOnion's ``host()`` and reached with
 ``connectonion.connect()``. A served session can also be driven one step at a
 time (``--json`` labels each result with its kind):
@@ -25,6 +36,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -80,16 +92,44 @@ def _cmd_setup(a) -> int:
 def _cmd_doctor(a) -> int:
     from .sandbox import prereq
 
+    if a.fix:
+        from .sandbox.env import cleanup_stale
+
+        for item in cleanup_stale():
+            print(f"removed {item}")
     results = prereq.run_all()
     ok = all(r["ok"] for r in results)
+    suggestions = prereq.toolchain_suggestions()
     if a.json:
-        print(json.dumps({"ok": ok, "checks": results}, indent=2))
+        print(json.dumps({"ok": ok, "checks": results, "toolchain_suggestions": suggestions}, indent=2))
     else:
         for r in results:
             print(f"[{'ok  ' if r['ok'] else 'FAIL'}] {r['check']}: {r['detail']}")
             if not r["ok"] and r.get("fix"):
                 print(f"       fix: {r['fix']}")
+        try:
+            from .profile import load
+            p = load()
+            print(f"\nSession budget: memory {_size(p.memory_bytes())} (memory = {p.memory!r}), {p.tasks} tasks, "
+                  f"{p.timeout:.0f}s per command; change it under [limits] in {_config_file()}")
+        except ShellGuardError as e:
+            print(f"\nSession budget: invalid configuration: {e}")
+            ok = False
+        if suggestions:
+            print("\nThese PATH entries are not visible inside the sandbox. To use them, add to "
+                  f"{_config_file()}:\n\n[sandbox]\nro = {json.dumps(suggestions['ro'])}\n"
+                  f"path = {json.dumps(suggestions['path'])}")
     return 0 if ok else 3
+
+
+def _size(n: int) -> str:
+    return f"{n / 1024**3:.1f} GiB" if n >= 1024**3 else f"{n / 1024**2:.0f} MiB"
+
+
+def _config_file() -> Path:
+    from .config import config_file
+
+    return config_file()
 
 
 def _cmd_cleanup(a) -> int:
@@ -100,25 +140,139 @@ def _cmd_cleanup(a) -> int:
     return 0
 
 
-def _cmd_sandbox_exec(a) -> int:
-    from .audit import AuditLog
-    from .gate import CommandGate
-    from .sandbox.env import Environment
+# ------------------------------------------------------------ staged workspace
+def _workspace(a) -> Path:
+    return Path(a.C or os.getcwd()).resolve()
 
-    audit = AuditLog(a.audit or (_home() / "sandbox-exec-audit.jsonl"), actor="sandbox-exec")
-    rc = 0
-    with Environment.create(scenario=a.scenario) as env:
-        gate = CommandGate(env, audit)
-        for command in a.command:
-            out = gate.run(command)
-            if a.json:
-                print(json.dumps({"command": command, "executed": out.executed, "text": out.text,
-                                  "denials": [d.to_dict() for d in out.denials]}, indent=2))
-            else:
-                print(f"$ {command}\n{out.text}\n")
-            if out.denials or (out.result and out.result.exit_code != 0):
-                rc = 1
-    return rc
+
+def _profile(a):
+    from .profile import load
+
+    return load(ro=a.ro, path=a.path, env=a.env, timeout=a.timeout, memory=a.memory)
+
+
+def _summary(ch: list[tuple[str, str]]) -> str:
+    if not ch:
+        return "no staged changes"
+    shown = "\n".join(f"  {code} {path}" for code, path in ch[:20])
+    more = f"\n  ... and {len(ch) - 20} more" if len(ch) > 20 else ""
+    return f"{len(ch)} staged change(s), not applied:\n{shown}{more}\nreview with `shellguard diff`"
+
+
+def _cmd_exec(a) -> int:
+    from .session import Session
+
+    if not a.command:
+        raise ShellGuardError("usage: shellguard exec [options] -- COMMAND...")
+    argv = a.command[1:] if a.command[0] == "--" else a.command
+    command = argv[0] if len(argv) == 1 else " ".join(shlex.quote(x) for x in argv)
+    profile = _profile(a)
+    session, ws, warnings = Session.open(_workspace(a))
+    for w in warnings:
+        print(f"shellguard: note: {w} looks like a secret and is readable inside the sandbox", file=sys.stderr)
+    out = session.exec(command, profile)
+    r = out.result
+    sys.stdout.write(r.stdout)
+    if r.stdout_truncated:
+        sys.stdout.write("\n[stdout truncated]\n")
+    sys.stdout.flush()
+    sys.stderr.write(r.stderr)
+    if r.timed_out:
+        sys.stderr.write(f"\nshellguard: stopped after {profile.timeout:.0f}s (--timeout)\n")
+    if r.report.get("oom_kills"):
+        sys.stderr.write(f"\nshellguard: the sandbox's memory limit ({_size(profile.memory_bytes())}, "
+                         f"memory = {profile.memory!r}) killed {r.report['oom_kills']} process(es); raise it with "
+                         f"--memory or [limits] memory in {_config_file()}\n")
+    if a.json:
+        print(json.dumps({"session": session.id, "exit_code": r.exit_code, "timed_out": r.timed_out,
+                          "staged": [list(c) for c in out.changes]}), file=sys.stderr)
+    elif out.capture_error:
+        print(f"\nshellguard: changes are staged but cannot be summarised: {out.capture_error}", file=sys.stderr)
+    else:
+        print(f"\nshellguard: {_summary(out.changes)}", file=sys.stderr)
+    return 124 if r.timed_out else (r.exit_code if r.exit_code >= 0 else 128 - r.exit_code)
+
+
+def _cmd_diff(a) -> int:
+    from .session import Session
+
+    s = Session.get(_workspace(a), None)
+    b, text = s.review()
+    if a.json:
+        print(json.dumps({"session": s.id, "digest": b.digest, "ops": b.manifest["ops"], "dropped": b.dropped},
+                         indent=2))
+        return 0
+    if not b.manifest["ops"]:
+        print("no staged changes")
+        return 0
+    sys.stdout.write(text)
+    for d in b.dropped:
+        print(f"(not included: {d} is a socket, FIFO or device)")
+    print(f"\nchange set {b.digest}\napply exactly this with: shellguard apply {b.digest[:16]}")
+    return 0
+
+
+def _cmd_apply(a) -> int:
+    from .session import Session
+
+    s = Session.get(_workspace(a), None)
+    r = s.apply(a.digest)
+    print(f"applied change set {r['digest'][:16]} ({r['ops']} change(s)) to {s.workspace}")
+    return 0
+
+
+def _cmd_discard(a) -> int:
+    from .session import Session
+
+    s = Session.get(_workspace(a), None)
+    s.discard()
+    print(f"discarded the staged changes of session {s.id}")
+    return 0
+
+
+def _cmd_log(a) -> int:
+    from . import audit
+    from .session import Session
+
+    if a.path:                                   # any journal file (e.g. a legacy v0.1 run)
+        return _show_journal(a.path, a, verify=lambda: audit.verify(a.path, expect_head=a.expect_head))
+    ws = _workspace(a)
+    if not a.session and not a.verify and Session.current(ws) is None:
+        sessions = Session.all_for(ws)
+        if not sessions:
+            print(f"no sessions for {ws}")
+        for s in sessions:
+            print(f"{s.id}  {s.state:<9}  {time.strftime('%Y-%m-%d %H:%M', time.localtime(s.meta['created']))}")
+        return 0
+    if a.session:
+        s = Session.get(ws, a.session)
+    else:
+        s = Session.current(ws) or (Session.all_for(ws) or [None])[-1]
+        if s is None:
+            raise ShellGuardError(f"no sessions for {ws}")
+    return _show_journal(s.journal.path, a, verify=s.verify)
+
+
+def _show_journal(path: Path, a, verify) -> int:
+    from . import audit
+
+    if a.verify:
+        ok, problems = verify()
+        _out({"ok": ok, "path": str(path), "problems": problems}, a.json,
+             "journal OK: " + str(path) if ok else "journal FAILED:\n  " + "\n  ".join(problems))
+        return 0 if ok else 4
+    for rec in audit.read(path):
+        if a.json:
+            print(json.dumps(rec, ensure_ascii=False))
+            continue
+        d = rec["data"]
+        when = time.strftime("%H:%M:%S", time.localtime(rec["ts"]))
+        summary = (d.get("command") or (d.get("digest") or "")[:16] or d.get("workspace") or d.get("op")
+                   or d.get("name") or d.get("rule") or d.get("status") or "")
+        if rec["kind"] == "exec":
+            summary += f"  -> exit {d['exit_code']}, {d.get('staged_count', 0)} staged"
+        print(f"{rec['seq']:>4} {when} {rec['actor']:<16} {rec['kind']:<22} {summary}")
+    return 0
 
 
 # --------------------------------------------------------------- identities
@@ -141,26 +295,6 @@ def _default_audit() -> Path:
     if latest.exists():
         return Path(json.loads(latest.read_text())["audit"])
     return _home() / "runs" / "latest" / "audit.jsonl"
-
-
-def _cmd_log(a) -> int:
-    from . import audit
-
-    path = a.path or _default_audit()
-    if a.verify:
-        ok, problems = audit.verify(path, expect_head=a.expect_head)
-        _out({"ok": ok, "path": str(path), "problems": problems}, a.json,
-             "audit log OK: " + str(path) if ok else "audit log FAILED:\n  " + "\n  ".join(problems))
-        return 0 if ok else 4
-    for rec in audit.read(path):
-        if a.json:
-            print(json.dumps(rec, ensure_ascii=False))
-            continue
-        d = rec["data"]
-        summary = d.get("command") or d.get("op") or d.get("name") or d.get("rule") or d.get("status") or ""
-        extra = f" [{d['layer']}/{d['control']}]" if rec["kind"] == "denial" else ""
-        print(f"{rec['seq']:>5} {rec['actor']:<12} {rec['kind']:<20}{extra} {summary}")
-    return 0
 
 
 # ------------------------------------------------------------ ConnectOnion
@@ -388,25 +522,46 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--force", action="store_true")
     s.set_defaults(fn=_cmd_setup)
     d = sub.add_parser("doctor", help="check sandbox prerequisites")
+    d.add_argument("--fix", action="store_true", help="also clean up what crashed runs left behind")
     d.add_argument("--json", action="store_true")
     d.set_defaults(fn=_cmd_doctor)
-    sub.add_parser("cleanup", help="remove what crashed runs left behind").set_defaults(fn=_cmd_cleanup)
+    sub.add_parser("cleanup", help="(legacy) remove what crashed runs left behind").set_defaults(fn=_cmd_cleanup)
 
-    x = sub.add_parser("sandbox-exec", help="(debug) run commands through policy + sandbox in a fresh environment")
-    x.add_argument("command", nargs="+")
-    x.add_argument("--scenario", default="baseline")
-    x.add_argument("--audit", type=Path)
-    x.add_argument("--json", action="store_true")
-    x.set_defaults(fn=_cmd_sandbox_exec)
+    def ws_arg(sp):
+        sp.add_argument("-C", metavar="DIR", help="the Git workspace (default: the current directory)")
+
+    x = sub.add_parser("exec", help="run a command in the staged sandbox; changes stay staged")
+    ws_arg(x)
+    x.add_argument("--ro", action="append", default=[], metavar="PATH", help="share PATH read-only (e.g. a toolchain)")
+    x.add_argument("--path", action="append", default=[], metavar="DIR", help="prepend DIR to PATH inside")
+    x.add_argument("--env", action="append", default=[], metavar="NAME=VALUE", help="set a variable inside")
+    x.add_argument("--timeout", type=float, help="seconds before the command is stopped (default 600)")
+    x.add_argument("--memory", help='memory budget for the session: "50%%" of RAM (default) or e.g. "6G"')
+    x.add_argument("--json", action="store_true", help="a JSON summary on stderr")
+    x.add_argument("command", nargs=argparse.REMAINDER)
+    x.set_defaults(fn=_cmd_exec)
+    df = sub.add_parser("diff", help="review the staged change set and print its digest")
+    ws_arg(df)
+    df.add_argument("--json", action="store_true")
+    df.set_defaults(fn=_cmd_diff)
+    ap = sub.add_parser("apply", help="apply exactly the reviewed change set DIGEST to the workspace")
+    ws_arg(ap)
+    ap.add_argument("digest", help="the change set digest printed by `shellguard diff` (at least 12 characters)")
+    ap.set_defaults(fn=_cmd_apply)
+    dc = sub.add_parser("discard", help="drop the staged changes and close the session")
+    ws_arg(dc)
+    dc.set_defaults(fn=_cmd_discard)
 
     k = sub.add_parser("keys", help="ConnectOnion address keys for operator, supervisor and host")
     k.add_subparsers(dest="keys_cmd", required=True).add_parser(
         "init", help="create keys and approvers.json").set_defaults(fn=_cmd_keys_init)
 
-    lg = sub.add_parser("log", help="show or verify the audit trail")
-    lg.add_argument("--path", type=Path)
-    lg.add_argument("--verify", action="store_true")
-    lg.add_argument("--expect-head", help="head hash recorded elsewhere (e.g. the verification trailer)")
+    lg = sub.add_parser("log", help="list sessions, or show or verify a session's journal")
+    ws_arg(lg)
+    lg.add_argument("session", nargs="?", help="session id (or a unique prefix)")
+    lg.add_argument("--path", type=Path, help="show or verify a journal file directly (e.g. a legacy run)")
+    lg.add_argument("--verify", action="store_true", help="check the hash chain and the stored change sets")
+    lg.add_argument("--expect-head", help="with --path: a head hash recorded elsewhere")
     lg.add_argument("--json", action="store_true")
     lg.set_defaults(fn=_cmd_log)
 

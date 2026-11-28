@@ -15,6 +15,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 
+from .. import hostcmd
 from ..errors import SandboxUnavailable
 
 
@@ -50,9 +51,21 @@ def scope_argv(
 
 
 def _systemctl(*args: str, check: bool = False) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["systemctl", "--user", *args], capture_output=True, text=True, check=check
-    )
+    return hostcmd.run(["systemctl", "--user", *args], check=check)
+
+
+def set_slice_limits(slice_: str, memory_max: str | None, tasks_max: int | None) -> None:
+    """Aggregate ceilings for everything a session ever starts (all its scopes live in this slice).
+
+    Deliberately no MemoryHigh: with swap disabled, anonymous memory cannot be reclaimed, so a soft limit only
+    throttles a runaway into a long stall instead of a prompt, explained OOM kill. MemoryMax already reclaims page
+    cache before it kills anything."""
+    props = [f"MemoryMax={memory_max}", "MemorySwapMax=0"] if memory_max else []
+    props += [f"TasksMax={tasks_max}"] if tasks_max else []
+    r = _systemctl("set-property", "--runtime", slice_, *props)
+    if r.returncode != 0:
+        raise SandboxUnavailable(f"could not set limits on {slice_}: {r.stderr.strip()}",
+                                 "check that the systemd user manager delegates memory and pids")
 
 
 def is_active(unit: str) -> bool:

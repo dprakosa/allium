@@ -26,11 +26,13 @@ classifiers = [
 ]
 dependencies = [
     "connectonion==1.9.6",
+    "dulwich>=1.2",
+    "pathspec>=1.1",
     "pyseccomp>=0.1.2",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff==0.17.6"]
+dev = ["hypothesis>=6.170", "pytest>=8", "ruff==0.17.6"]
 
 [project.urls]
 Homepage = "https://github.com/dprakosa/ShellGuard"
@@ -49,7 +51,7 @@ shellguard = ["scenarios/**/*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
-  "sandbox: needs bubblewrap, a systemd user session and the base rootfs (run `shellguard setup`)",
+  "sandbox: needs bubblewrap, a systemd user session with delegated cgroups (legacy v0.1 tests also need `shellguard setup`)",
   "live: calls a real model; opt-in with `pytest -m live`",
 ]
 addopts = "-m 'not live'"

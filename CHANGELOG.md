@@ -9,8 +9,32 @@ All notable changes to this project are documented here. The format follows
 ShellGuard is being redesigned as a policy-enforced shell runtime for agents working on the user's
 own workspace; see `docs/design.md`. The v0.1 study is preserved at the tag `v0.1-study`.
 
+### Added
+
+- **Staged workspace sandbox** for ordinary Git repositories:
+  - `shellguard exec -- COMMAND` runs a command in a kernel-enforced sandbox over a staged copy of the workspace.
+    The host view is an allowlist (curated `/etc`, empty `$HOME`, no network, no host processes), the environment is
+    constructed from scratch, and every change stays staged across commands.
+  - `shellguard diff` renders the staged change set and prints its digest; `shellguard apply DIGEST` materialises
+    exactly that change set (checked against the real tree, no symlink following, journalled, rolled back on error);
+    `shellguard discard` drops it.
+  - `shellguard log [--verify]` shows a session's hash-chained journal and re-hashes every stored change set.
+  - `shellguard doctor [--fix]` checks the prerequisites end to end and suggests toolchain shares from `PATH`.
+  - Toolchain shares, extra `PATH` entries, variables and limits come from `~/.config/shellguard/config.toml` or flags.
+- New dependencies: `dulwich` and `pathspec` (Git scope read as data, never by running git), `hypothesis` (tests).
+
+### Fixed
+
+- Helper processes (`systemctl` in particular) inherited the operator's environment; every helper now starts with a
+  constructed environment through `shellguard.hostcmd` (P1a finding F-1).
+- The sandbox's init script used an fd redirect that dash rejects for fd numbers of 10 or more (P1a finding F-2).
+- Realistic workloads were OOM-killed by v0.1's fixed 256 MiB per-command memory ceiling (finding F-3). The staged
+  sandbox's budget defaults to half of physical RAM per session, is configurable (`[limits] memory`, `--memory`),
+  and OOM kills are explained.
+
 ### Removed
 
+- `shellguard sandbox-exec` (replaced by `shellguard exec`).
 - The explained-denials experiment: `shellguard experiment`, `shellguard/experiment/`, the A/B
   `--condition` switch, `--restrict-status`, the published `results/` (summarised in
   `docs/research/v0.1-explained-denials.md`), and the SciPy dependency.

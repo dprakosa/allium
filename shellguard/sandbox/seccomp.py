@@ -52,8 +52,9 @@ COMMON_DENY = (
 SIGNAL_DENY = ("kill", "tkill", "tgkill", "pidfd_send_signal")
 
 PROFILES = {
-    "service": COMMON_DENY,
-    "agent": COMMON_DENY + SIGNAL_DENY,
+    "sandbox": COMMON_DENY,              # the workspace sandbox: its one profile (signals stay inside its PID ns)
+    "service": COMMON_DENY,              # legacy v0.1 nginx machine
+    "agent": COMMON_DENY + SIGNAL_DENY,  # legacy v0.1 agent commands
 }
 
 

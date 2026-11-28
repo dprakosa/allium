@@ -23,6 +23,16 @@ asks a human or another agent before changing anything.
 > on *your* workspace: staged changes, proxy-mediated network grants, and delegable authority for external
 > participants. [`docs/design.md`](docs/design.md) has the target design. This README still describes the current
 > v0.1 implementation; the v0.1 study is preserved at the tag `v0.1-study`.
+>
+> Already usable: the staged workspace sandbox, on any ordinary Git repository:
+>
+> ```bash
+> shellguard doctor                         # prerequisites
+> shellguard exec -- make test              # runs sandboxed; every change stays staged
+> shellguard diff                           # review the staged change set and its digest
+> shellguard apply 3f9c2a1b7e04d6a8         # apply exactly that change set (or: shellguard discard)
+> shellguard log --verify                   # the session's hash-chained journal
+> ```
 
 ShellGuard is given a task like *"Why is nginx down on web01? Fix it."* It
 investigates with ordinary shell commands. Every command runs inside a
@@ -263,7 +273,7 @@ reports are preserved at the tag `v0.1-study`.
 make test                        # ~2 min, no API key: a scripted model drives the real stack
 .venv/bin/ruff check shellguard tests
 .venv/bin/pytest -m live         # opt-in: real model runs (needs `co auth`)
-shellguard sandbox-exec 'ps; echo x > /etc/nginx/x'   # try the sandbox directly
+shellguard exec -- sh -c 'cat ~/.ssh/id_ed25519; ls -A ~'   # try the sandbox directly
 shellguard log --verify          # check an audit trail
 ```
 

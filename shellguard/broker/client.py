@@ -9,8 +9,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .. import hostcmd
 from ..errors import ShellGuardError
-from ..sandbox.env import Environment, host_env
+from ..sandbox.env import Environment
 
 
 class BrokerError(ShellGuardError):
@@ -49,8 +50,7 @@ class BrokerProcess:
                 "--run-id", env.run_id, "--pid", str(env.pid), "--scenario", env.scenario,
                 "--approvers", str(Path(approvers).resolve()), "--audit", str(Path(audit_path).resolve()),
                 "--socket", str(self.socket)]
-        env_vars = host_env()
-        self.proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env_vars)
+        self.proc = hostcmd.popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         line = self.proc.stdout.readline().strip()
         if line != "ready":
             err = self.proc.stderr.read() if self.proc.poll() is not None else ""

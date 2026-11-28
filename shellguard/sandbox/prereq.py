@@ -1,4 +1,6 @@
-"""`shellguard doctor`: every prerequisite of the sandbox, checked explicitly.
+"""`shellguard doctor`: every prerequisite of the staged sandbox, checked explicitly.
+
+(``check_strace``, ``check_yama`` and ``check_rootfs`` serve only the legacy v0.1 nginx demo.)
 
 Each check returns {check, ok, detail, fix}. Callers refuse to run anything if
 any check fails; there is no degraded or unsandboxed mode.
@@ -12,7 +14,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from .. import config
+from .. import config, hostcmd
 
 
 def _check(name: str, ok: bool, detail: str, fix: str = "") -> dict:
@@ -20,7 +22,7 @@ def _check(name: str, ok: bool, detail: str, fix: str = "") -> dict:
 
 
 def _run(argv: list[str]) -> subprocess.CompletedProcess:
-    return subprocess.run(argv, capture_output=True, text=True, timeout=20)
+    return hostcmd.run(argv, timeout=20)
 
 
 def check_arch() -> dict:
@@ -110,24 +112,112 @@ def check_rootfs() -> dict:
     return _check("base rootfs", ok, str(b) if ok else f"not built at {b}", "run `shellguard setup`")
 
 
-def check_end_to_end() -> dict:
-    """Boot the baseline environment and verify confinement from inside."""
-    from .env import Environment
+def check_bwrap_overlay() -> dict:
+    """bubblewrap >= 0.8 with overlay mounts inside an unprivileged user namespace (the staged workspace)."""
+    import tempfile
 
+    if not shutil.which("bwrap"):
+        return _check("overlay in a user namespace", False, "bwrap missing", "sudo apt install bubblewrap")
+    with tempfile.TemporaryDirectory() as t:
+        low, up, wk = (Path(t) / n for n in ("low", "up", "wk"))
+        for d in (low, up, wk):
+            d.mkdir()
+        r = _run(["bwrap", "--unshare-user", "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev",
+                  "--overlay-src", str(low), "--overlay", str(up), str(wk), str(low),
+                  "sh", "-c", f"echo x > {low}/f"])
+        ok = r.returncode == 0 and (up / "f").exists() and not (low / "f").exists()
+        detail = "writes land in the upper layer; the lower layer is untouched" if ok else (r.stderr or "").strip()
+        for root, dirs, _ in os.walk(wk):
+            for d in dirs:
+                os.chmod(os.path.join(root, d), 0o700)
+    return _check("overlay in a user namespace", ok, detail,
+                  "needs bubblewrap >= 0.8 and a kernel with unprivileged overlayfs (>= 5.11)")
+
+
+def check_staged_sandbox() -> dict:
+    """Start a real staged sandbox on a throwaway Git workspace and check confinement from inside."""
+    import tempfile
+
+    from dulwich.repo import Repo
+
+    from ..profile import Profile
+    from .staged import StagedSandbox
+
+    with tempfile.TemporaryDirectory(dir=config.state_dir().parent if config.state_dir().parent.exists() else None) as t:
+        ws, up, wk = Path(t) / "ws", Path(t) / "up", Path(t) / "wk"
+        ws.mkdir()
+        Repo.init(str(ws)).close()
+        try:
+            with StagedSandbox.start(ws, up, wk, Profile(timeout=30)) as sb:
+                r = sb.run("grep CapEff /proc/self/status; cat /proc/net/dev | tail -n +3 | cut -d: -f1 | tr -d ' '; "
+                           "ls -A $HOME; echo staged > probe.txt")
+                sb.freeze()
+                sb.thaw()
+                pids = (sb._cgroup() / "pids.max").read_text().strip()
+        except Exception as e:
+            return _check("staged sandbox", False, f"{type(e).__name__}: {e}", "fix the failures above first")
+        finally:
+            for root, dirs, _ in os.walk(t):
+                for d in dirs:
+                    os.chmod(os.path.join(root, d), 0o700)
+        lines = r.stdout.split()
+        # $HOME is an empty tmpfs; only the workspace's own ancestors appear in it (as empty directories).
+        from .view import home
+        rel = ws.resolve().relative_to(home()).parts[0] if ws.resolve().is_relative_to(home()) else None
+        home_entries = lines[lines.index("lo") + 1:] if "lo" in lines else ["?"]
+        ok = (r.exit_code == 0 and "0000000000000000" in lines and lines.count("lo") == 1 and "eth0" not in lines
+              and home_entries in ([], [rel]) and (up / "probe.txt").exists() and not (ws / "probe.txt").exists()
+              and pids != "max")
+    return _check("staged sandbox", ok,
+                  "no capabilities, loopback only, empty home, writes staged, session limits set, freezer works"
+                  if ok else (r.stdout + r.stderr)[-400:], "report this as a bug")
+
+
+def check_state_dir() -> dict:
+    d = config.state_dir()
     try:
-        with Environment.create("baseline") as env:
-            r = env.exec("grep CapEff /proc/self/status; cat /proc/net/dev | tail -n +3 | cut -d: -f1 | tr -d ' '")
-    except Exception as e:
-        return _check("end-to-end confinement", False, f"{type(e).__name__}: {e}", "fix the failures above first")
-    lines = r.stdout.split()
-    ok = r.exit_code == 0 and "0000000000000000" in lines and lines[-1] == "lo" and lines.count("lo") == 1
-    return _check("end-to-end confinement", ok, "joined env: no capabilities, loopback only" if ok else r.stdout + r.stderr,
-                  "report this as a bug")
+        d.mkdir(parents=True, exist_ok=True)
+        ok = os.access(d, os.W_OK)
+    except OSError as e:
+        return _check("state directory", False, f"{d}: {e.strerror}", "make $XDG_STATE_HOME writable")
+    return _check("state directory", ok, str(d), "make $XDG_STATE_HOME writable")
+
+
+def toolchain_suggestions() -> dict | None:
+    """PATH entries the sandbox cannot see, as `ro`/`path` config the operator may choose to add."""
+    from ..profile import load
+    from .view import Refused, canonical_ro, home
+
+    prof = load()
+    visible = ("/usr/", "/bin", "/sbin", "/lib")
+    ro, path = [], []
+    for entry in os.environ.get("PATH", "").split(":"):
+        if not entry or entry.startswith(visible) or entry in prof.path_entries():
+            continue
+        real = os.path.realpath(entry)
+        if not os.path.isdir(real) or real.startswith(visible):
+            continue
+        if real.startswith("/snap/") or any(real.startswith(str(r)) for r in prof.ro_paths()):
+            continue                                # snap binaries need snapd: they cannot run in a sandbox
+        share = real
+        parent = os.path.dirname(real)
+        if os.path.basename(real) == "bin" and parent not in (str(home()), str(home() / ".local")):
+            share = parent                          # e.g. node's bin/ needs its sibling lib/
+        try:
+            canonical_ro(share)
+        except Refused:
+            continue
+        shown_ro, shown_path = (x.replace(str(home()), "~", 1) for x in (share, real))
+        if shown_ro not in ro:
+            ro.append(shown_ro)
+        if shown_path not in path:
+            path.append(shown_path)
+    return {"ro": ro, "path": path} if ro else None
 
 
 def run_all() -> list[dict]:
-    results = [check_arch(), check_bwrap(), check_strace(), check_userns(), check_systemd_user(), check_cgroup_delegation(),
-               check_scope_limits(), check_yama(), check_runtime_dir(), check_rootfs()]
+    results = [check_arch(), check_bwrap(), check_userns(), check_bwrap_overlay(), check_systemd_user(),
+               check_cgroup_delegation(), check_scope_limits(), check_runtime_dir(), check_state_dir()]
     if all(r["ok"] for r in results):
-        results.append(check_end_to_end())
+        results.append(check_staged_sandbox())
     return results

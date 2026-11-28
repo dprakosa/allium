@@ -204,7 +204,10 @@ def cmd_exec(a: argparse.Namespace) -> int:
             for sig in (signal.SIGPIPE, signal.SIGXFSZ, signal.SIGXCPU, signal.SIGINT, signal.SIGTERM):
                 signal.signal(sig, signal.SIG_DFL)
             signal.pthread_sigmask(signal.SIG_SETMASK, [])
-            os.execve(a.argv[0], a.argv, CLEAN_ENV)
+            if a.cwd:
+                os.chdir(a.cwd)
+            env = dict(kv.split("=", 1) for kv in a.env) if a.env else CLEAN_ENV
+            os.execve(a.argv[0], a.argv, env)
         except OSError as e:
             os.write(2, f"launch: exec {a.argv[0]}: {e.strerror}\n".encode())
         os._exit(127)
@@ -254,6 +257,9 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("--cpu-seconds", type=int, default=20)
     e.add_argument("--fsize", type=int, default=64 * 1024 * 1024)
     e.add_argument("--nofile", type=int, default=256)
+    e.add_argument("--cwd", help="working directory inside the sandbox")
+    e.add_argument("--env", action="append", default=[],
+                   help="NAME=VALUE; when given, the command's environment is exactly these (constructed by the host)")
     e.add_argument("argv", nargs="+")
     s = sub.add_parser("sysctl")
     s.add_argument("--pid", type=int, required=True)

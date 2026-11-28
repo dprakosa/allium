@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import json
 import queue
-import subprocess
 import threading
 import time
 import traceback
@@ -36,7 +35,7 @@ from pathlib import Path
 from connectonion import Agent
 from connectonion.core.events import before_each_tool
 
-from . import __version__, signing
+from . import __version__, hostcmd, signing
 from .agent.io import SessionIO
 from .agent.prompt import SYSTEM_PROMPT
 from .agent.tools import ToolContext, build_tools
@@ -69,7 +68,7 @@ def source_digest() -> str:
 
 def _git_sha() -> str:
     try:
-        return subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
+        return hostcmd.run(["git", "rev-parse", "--short", "HEAD"],
                               cwd=Path(__file__).parent, timeout=5).stdout.strip() or "uncommitted"
     except Exception:
         return "unknown"

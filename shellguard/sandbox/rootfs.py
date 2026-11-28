@@ -22,12 +22,11 @@ import hashlib
 import json
 import os
 import shutil
-import subprocess
 import time
 import urllib.request
 from pathlib import Path
 
-from .. import config
+from .. import config, hostcmd
 from ..errors import SandboxUnavailable
 from .systemd import require
 
@@ -96,19 +95,15 @@ def build(force: bool = False, log=print) -> Path:
         shutil.rmtree(work)
     work.mkdir(parents=True)
     log(f"extracting into {work}")
-    subprocess.run(["tar", "-xzf", str(tarball), "-C", str(work), "--no-same-owner"], check=True)
+    hostcmd.run(["tar", "-xzf", str(tarball), "-C", str(work), "--no-same-owner"], check=True)
     log(f"installing {' '.join(config.ROOTFS_PACKAGES)} with apk (network enabled for this step only)")
-    r = subprocess.run(
-        _bwrap_setup_argv(work, "/sbin/apk", "add", "--no-cache", "--no-scripts", *config.ROOTFS_PACKAGES),
-        capture_output=True, text=True,
-    )
+    r = hostcmd.run(
+        _bwrap_setup_argv(work, "/sbin/apk", "add", "--no-cache", "--no-scripts", *config.ROOTFS_PACKAGES))
     log(r.stdout.strip())
     if r.returncode != 0:
         raise SandboxUnavailable(f"apk add failed (exit {r.returncode}):\n{r.stderr.strip()}",
                                  "check network access and retry `shellguard setup --force`")
-    versions = subprocess.run(
-        _bwrap_setup_argv(work, "/sbin/apk", "info", "-v"), capture_output=True, text=True, check=True
-    ).stdout.split()
+    versions = hostcmd.run(_bwrap_setup_argv(work, "/sbin/apk", "info", "-v"), check=True).stdout.split()
     for binary in ("usr/sbin/nginx", "usr/bin/curl", "bin/busybox", "bin/ps", "bin/sed", "bin/grep"):
         if not (work / binary).exists():
             raise SandboxUnavailable(f"rootfs is missing /{binary} after install", "run `shellguard setup --force`")

@@ -133,7 +133,7 @@ def test_cli_forms_non_interactive(serve):
     assert res.returncode == 0 and json.loads(res.stdout)["verification"]["passed"]
     ev = [json.loads(line) for line in s.cli("events", "--json").stdout.splitlines()]
     assert {e["event"] for e in ev} >= {"agent.tool_call", "approval.requested", "approval.responded", "verification"}
-    assert s.cli("log", "--verify").returncode == 0
+    assert s.cli("log", "--verify", "--path", s.meta["audit"]).returncode == 0
 
 
 def test_deny_via_cli_changes_nothing(serve):
