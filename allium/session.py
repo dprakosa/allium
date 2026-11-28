@@ -317,6 +317,10 @@ class Session:
             return self._capture_from(sb)
 
     def _record_review(self, b: bundle.Bundle) -> None:
+        last = next((r["data"]["digest"] for r in reversed(list(audit.read(self.journal.path)))
+                     if r["kind"] == "changes.reviewed"), None)
+        if last == b.digest:                     # the same change set, looked at again
+            return
         self.journal.append("changes.reviewed", digest=b.digest, ops=[[o["op"], o["path"]] for o in b.manifest["ops"]],
                             dropped=b.dropped, risks=bundle.risks(b.manifest))
 

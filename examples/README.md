@@ -5,26 +5,36 @@
 `demo/` is a tiny project whose tests fail for two reasons: a bug in `slug.py`, and `pytest` is not installed.
 Fixing the bug needs no approval; installing pytest needs access to PyPI.
 
+**Supervised, in one command.** A worker fixes the tests while a supervising agent (`supervisor.py`, a separate
+ConnectOnion participant) approves PyPI within its grant, then tries to apply the fix and is refused:
+
 ```bash
-examples/demo/setup.sh /tmp/allium-demo        # creates a fresh Git repository
-cd /tmp/allium-demo
+examples/demo/supervised.sh /tmp/allium-demo
+cd /tmp/allium-demo && allium diff        # then: allium apply <digest>; allium log --verify
 ```
+
+It uses a temporary configuration, so your own `~/.config/allium` is not touched. Set `MODEL=…` to choose the
+worker's model (for example `MODEL=gemma-4-26b-a4b-it` with `GEMINI_API_KEY`).
 
 **With you as the approver:**
 
 ```bash
-allium run "make the tests pass"               # approve pypi.org and files.pythonhosted.org when asked
+examples/demo/setup.sh /tmp/allium-demo   # a fresh Git repository
+cd /tmp/allium-demo
+allium run "make the tests pass"          # approve pypi.org and files.pythonhosted.org when asked
 ```
 
-**With a supervising agent:**
+## Supervisor
+
+`supervisor.py` is a complete supervising participant: its own ConnectOnion key, a rule-based reviewer (package
+registries only), and `--model` to let an LLM review instead. To use it with your own repository:
 
 ```bash
-python examples/supervisor.py --show-address   # the supervisor's ConnectOnion address
+python examples/supervisor.py --show-address   # its address
 ```
 
-Add it to `~/.config/allium/config.toml`, without `apply`:
-
 ```toml
+# ~/.config/allium/config.toml (no "apply": only you can apply)
 [participants.supervisor]
 address = "0x…"
 may_grant = ["net:pypi.org", "net:files.pythonhosted.org"]
@@ -32,14 +42,6 @@ scope = "session"
 ```
 
 ```bash
-allium serve                                   # in /tmp/allium-demo; prints the host address
+allium serve                                   # in the repository; prints the host address
 python examples/supervisor.py --allium 0x<host> "make the tests pass"
 ```
-
-The supervisor approves PyPI and then tries to apply the fix; Allium grants the first and refuses the second. Stop
-`allium serve`, review the change set and apply it yourself. `allium log` shows who did what.
-
-## Supervisor
-
-`supervisor.py` is a complete supervising participant: its own ConnectOnion key, a rule-based reviewer (package
-registries only), and `--model` to let an LLM review instead.

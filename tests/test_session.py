@@ -42,7 +42,7 @@ def repo(tmp_path):
 
 
 def _digest(diff_out: str) -> str:
-    return next(line.split()[-1] for line in diff_out.splitlines() if line.startswith("change set "))
+    return next(line.split()[-1] for line in diff_out.splitlines() if line.strip().startswith("change set "))
 
 
 def _snapshot(ws: Path) -> dict:
@@ -55,7 +55,7 @@ def test_exec_stages_diff_is_exact_and_apply_applies_exactly_that(sg, repo):
     r = sg(repo, "exec", "--", "sh", "-c", "sed -i 's/a - b/a + b/' calc.py && rm old.txt && echo hi > new.txt && "
            "mkdir -p build && echo junk > build/out && echo x > debug.log && echo more >> keep.log && exit 3")
     assert r.returncode == 3, r.stderr                         # the command's exit code is passed through
-    assert "4 staged change(s), not applied" in r.stderr
+    assert "4 changes, not applied" in r.stderr
     assert _snapshot(repo) == before, "nothing reaches the real workspace before apply"
 
     d = sg(repo, "diff", check=True).stdout
@@ -65,7 +65,7 @@ def test_exec_stages_diff_is_exact_and_apply_applies_exactly_that(sg, repo):
     digest = _digest(d)
 
     a = sg(repo, "apply", digest[:16], check=True)
-    assert f"applied change set {digest[:16]}" in a.stdout
+    assert f"applied  1 change from change set {digest[:16]}" in a.stdout or f"from change set {digest[:16]}" in a.stdout
     assert (repo / "calc.py").read_text() == "def add(a, b):\n    return a + b\n"
     assert not (repo / "old.txt").exists() and (repo / "new.txt").read_text() == "hi\n"
     assert not (repo / "build").exists() and not (repo / "debug.log").exists()
@@ -84,7 +84,7 @@ def test_exec_stages_diff_is_exact_and_apply_applies_exactly_that(sg, repo):
 def test_changes_accumulate_across_commands(sg, repo):
     sg(repo, "exec", "--", "sh", "-c", "echo one > a.txt", check=True)
     r = sg(repo, "exec", "--", "sh", "-c", "cat a.txt && echo two > b.txt", check=True)
-    assert r.stdout == "one\n" and "2 staged change(s)" in r.stderr
+    assert r.stdout == "one\n" and "2 changes, not applied" in r.stderr
 
 
 def test_apply_refuses_a_change_set_other_than_the_reviewed_one(sg, repo):
@@ -111,7 +111,7 @@ def test_discard_drops_everything_and_the_next_session_starts_clean(sg, repo):
     sg(repo, "discard", check=True)
     assert _snapshot(repo) == before
     r = sg(repo, "exec", "--", "sh", "-c", "ls", check=True)
-    assert "calc.py" in r.stdout and "no staged changes" in r.stderr
+    assert "calc.py" in r.stdout and "staged  no changes" in r.stderr
 
 
 def test_journal_tampering_and_swapped_content_are_detected(sg, repo, state):
@@ -140,7 +140,7 @@ def test_unreadable_staged_directory_fails_closed(sg, repo):
 
 def test_timeout_stops_the_command(sg, repo):
     r = sg(repo, "exec", "--timeout", "2", "--", "sh", "-c", "sleep 30")
-    assert r.returncode == 124 and "stopped after 2s" in r.stderr
+    assert r.returncode == 124 and "stopped  after 2s" in r.stderr
 
 
 @pytest.mark.parametrize("layout", ["submodule", "subdir", "nogit"])

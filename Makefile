@@ -2,20 +2,29 @@ PY ?= 3.12
 VENV := .venv
 ALLIUM := $(VENV)/bin/allium
 
-.PHONY: setup test lint clean
+.PHONY: setup test test-unit lint build check clean
 
 ## Create .venv, install Allium with the dev dependencies, check the prerequisites.
 setup:
-	uv venv -q --python $(PY) $(VENV)
-	uv pip install -q --python $(VENV)/bin/python -e '.[dev]'
+	uv sync --locked --python $(PY) --extra dev
 	$(ALLIUM) doctor
 
 ## The full test suite (the sandbox tests need the prerequisites `allium doctor` checks).
 test:
 	$(VENV)/bin/pytest -q
 
+## Run the portable suite (no user namespaces or systemd session required).
+test-unit:
+	$(VENV)/bin/pytest -q -m "not sandbox"
+
 lint:
-	$(VENV)/bin/ruff check allium tests examples
+	$(VENV)/bin/ruff check allium tests examples docs
+
+build:
+	uv build --clear
+
+## The checks expected on every pull request.
+check: lint test-unit build
 
 ## Remove what crashed runs left behind.
 clean:

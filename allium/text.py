@@ -14,6 +14,14 @@ def sanitize(text: str) -> str:
     return _CONTROL.sub("", text)
 
 
+_THOUGHT = re.compile(r"<thought>.*?(</thought>|$)", re.S)
+
+
+def final_text(text: str) -> str:
+    """The agent's answer without reasoning some models (Gemma) inline as ``<thought>…</thought>``."""
+    return _THOUGHT.sub("", text or "").strip()
+
+
 def _escape(c: str) -> str:
     return f"\\x{ord(c):02x}" if ord(c) < 0x100 else f"\\u{ord(c):04x}"
 

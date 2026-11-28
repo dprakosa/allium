@@ -210,7 +210,7 @@ def test_the_example_supervisor_end_to_end(serve, tmp_path):
     out = subprocess.run([*example, "--allium", s.info["address"], "--port", str(s.port), "make the test pass"],
                          capture_output=True, text=True, timeout=180, env={**os.environ, "HOME": str(tmp_path / "home2")})
     assert out.returncode == 0, out.stderr[-2000:]
-    assert "approve network access to pypi.org" in out.stdout and "applying change set" in out.stdout
+    assert "approve  network: pypi.org" in out.stdout and "apply  change set" in out.stdout
     assert "may not apply" in out.stdout
     assert "a - b" in (s.ws / "calc.py").read_text()
 

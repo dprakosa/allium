@@ -247,8 +247,8 @@ def test_the_run_command_end_to_end_non_interactively(repo, monkeypatch, capsys)
     out = capsys.readouterr()
     assert code == 0
     assert "Fixed add()" in out.out
-    assert "→ shell pip install pytest  [network: pypi.org]" in out.err
-    assert "1 staged change(s), not applied" in out.err and "M calc.py" in out.err
+    assert "$  pip install pytest" in out.err and "network access to net:pypi.org was not granted" in out.err
+    assert "1 change, not applied" in out.err and "M calc.py" in out.err
     assert "a - b" in (repo / "calc.py").read_text()
     s = Session.current(repo)
     decided = next(r["data"] for r in journal(s) if r["kind"] == "capability.decided")

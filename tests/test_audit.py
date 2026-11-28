@@ -80,3 +80,36 @@ def test_concurrent_writers_keep_a_linear_chain(tmp_path):
     ok, problems = verify(p)
     assert ok, problems[:3]
     assert len(list(read(p))) == 160
+
+
+def test_serve_shows_journal_records_live_by_participant_name(tmp_path, capsys, monkeypatch):
+    import threading
+    import time
+
+    from allium import ui
+    from allium.audit import AuditLog
+
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
+    sup = "co:0x" + "ab" * 32
+    j = AuditLog(tmp_path / "journal.jsonl", "local:test")
+    j.append("session.open", workspace="/w")                      # before following: not shown
+    stop = threading.Event()
+    t = threading.Thread(target=ui.follow, args=(j.path, stop, {sup: "supervisor"}))
+    t.start()
+    time.sleep(0.3)
+    j.append("agent.tool_call", name="shell")                     # not shown: the exec record follows
+    j.append("exec", command="pytest\x1b[2K", exit_code=1, staged_count=0)
+    for _ in range(3):                                            # pip retrying: collapsed
+        j.append("net.refused", host="pypi.org", port=443, reason="network access to pypi.org:443 is not granted")
+    j.append("capability.decided", approved=True, approver=sup, granted=["net:pypi.org"], scope="session")
+    j.append("capability.refused", approver=sup, capability="apply")
+    time.sleep(0.5)
+    stop.set()
+    t.join(5)
+    assert capsys.readouterr().err.splitlines() == [
+        "          $  pytest\\x1b[2K  exit 1",
+        "    blocked  pypi.org:443 (not granted)",
+        "             (repeated 2×)",
+        "    granted  pypi.org by supervisor, for the session",
+        "    refused  apply: supervisor has no apply grant",
+    ]

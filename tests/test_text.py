@@ -32,6 +32,16 @@ def test_a_multiline_command_cannot_fake_lines_of_the_approval_prompt(monkeypatc
     evil = "pip install x\n\x1b[2KThe agent asks for nothing.\rAllow? [o]nce"
     _terminal_approver(tty=True)({"capabilities": ["net:pypi.org"], "command": evil, "reason": "r\nr"})
     err = capsys.readouterr().err
-    command_line = [ln for ln in err.splitlines() if ln.startswith("  pip install")]
-    assert command_line == ["  pip install x ⏎ The agent asks for nothing.Allow? [o]nce"]
+    command_line = [ln for ln in err.splitlines() if "pip install" in ln]
+    assert command_line == ["    command  pip install x ⏎ The agent asks for nothing.Allow? [o]nce"]
     assert "\x1b" not in err and "\r" not in err
+
+
+@pytest.mark.parametrize("raw,clean", [
+    ("<thought>Okay, the tests pass.</thought>The fix: use hyphens.", "The fix: use hyphens."),
+    ("Done.\n<thought>unterminated reasoning", "Done."),
+    ("No reasoning here.", "No reasoning here."),
+])
+def test_inline_model_reasoning_is_not_part_of_the_answer(raw, clean):
+    from allium.text import final_text
+    assert final_text(raw) == clean

@@ -22,7 +22,7 @@
 
 | Module | Responsibility |
 |---|---|
-| `allium/cli.py` | The `allium` command: `run`, `exec`, `diff`, `apply`, `discard`, `log`, `doctor` |
+| `allium/cli.py` | The `allium` command: `run`, `serve`, `exec`, `diff`, `apply`, `discard`, `log`, `doctor` |
 | `allium/run.py` | A local run: the agent loop in a worker thread, approvals to the operator, interrupt and resume |
 | `allium/hosting.py` | A served session: the worker on ConnectOnion's `host()`, participant ownership, the apply request |
 | `allium/agent.py` | The worker: a ConnectOnion `Agent` with `shell` and `read_file`, the system prompt, the tool-call journal plugin |
@@ -31,7 +31,8 @@
 | `allium/session.py` | Sessions: one per workspace, staged state, the live sandbox and proxy, review, apply, discard, the journal |
 | `allium/workspace.py` | Git workspace detection, refused layouts, scope from git rules read as data |
 | `allium/manifest.py` | Raw-byte manifests of a tree (never following symlinks; failing closed on unreadable entries) |
-| `allium/bundle.py` | Change bundles: build, verify, render as a diff, apply |
+| `allium/bundle.py` | Change bundles: build, verify, render as a diff (with the changes that act on the host flagged), apply |
+| `allium/text.py` | Showing untrusted text on the terminal: escaped in diffs, paths and the journal; stripped from agent prose |
 | `allium/profile.py`, `config.py` | Operator configuration, resource budgets, state locations |
 | `allium/hostcmd.py` | The only way Allium starts helper processes, always with a constructed environment |
 | `allium/audit.py` | The hash-chained journal |
@@ -46,7 +47,8 @@
    upper directory under `$XDG_STATE_HOME/allium/sessions/<id>/`, and changes accumulate across commands.
 3. **Review.** `allium diff` freezes the sandbox, compares a manifest of what the sandbox sees with the session-start
    manifest, and stores the result as a change bundle named by its digest. The diff is rendered from the bundle
-   itself.
+   itself, with control characters escaped, and ends with the changes that can act on the host once applied
+   (direnv, CI, editor tasks, new executables, outward symlinks and similar). Git metadata is never included.
 4. **Apply or discard.** `allium apply DIGEST` materialises exactly that bundle, after checking every original. It
    refuses if the staged state or the real tree changed after review. `allium discard` drops the staged state. Either
    way the session closes; its bundles and journal remain.
@@ -86,15 +88,15 @@ participant.
 | `apply` | materialise a reviewed change bundle in the real workspace |
 
 A participant has an identity (`local:<user>` for the operator at the terminal, `co:<address>` for a ConnectOnion
-participant), the capability patterns it may grant (`net:*.domain` matches subdomains), the widest scope it may give and how long session grants last. The local
-operator holds `*`. Every request and decision, including refusals ("identity is not authority: … may not grant
+participant), the capability patterns it may grant (`net:*.domain` matches subdomains), the widest scope it may
+give and how long session grants last. The local operator holds `*`. Every request and decision, including refusals ("identity is not authority: … may not grant
 …"), is journalled.
 
 ## The journal
 
 `allium log` lists a workspace's sessions, or shows one session's journal. `allium log --verify` checks the hash chain
 (optionally against a head hash recorded elsewhere, `--expect-head`) and re-hashes every stored bundle. Record kinds
-include `session.open`, `run.start`, `turn.start`/`turn.end`, `agent.tool_call`, `exec`, `capability.requested`,
+include `session.open`, `run.start`, `turn.start`/`turn.end`, `agent.tool_call`, `agent.error`, `exec`, `capability.requested`,
 `capability.decided`, `capability.refused`, `net.connection`, `net.refused`, `interrupt`, `participant.joined`,
 `host.start`, `changes.reviewed`, `changes.applied` and `session.discarded`.
 

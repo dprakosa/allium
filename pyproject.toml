@@ -3,8 +3,8 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "allium"
-version = "0.2.0.dev0"
+name = "allium-sandbox"
+dynamic = ["version"]
 description = "Bounded autonomy for AI agents with a shell: a staged, kernel-enforced workspace sandbox"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -19,6 +19,7 @@ classifiers = [
     "Intended Audience :: System Administrators",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Topic :: Security",
@@ -38,14 +39,20 @@ dev = ["hypothesis>=6.170", "pytest>=8", "ruff==0.17.6"]
 
 [project.urls]
 Homepage = "https://github.com/dprakosa/allium"
+Documentation = "https://github.com/dprakosa/allium#readme"
 Repository = "https://github.com/dprakosa/allium"
+Changelog = "https://github.com/dprakosa/allium/blob/main/CHANGELOG.md"
 Issues = "https://github.com/dprakosa/allium/issues"
+Security = "https://github.com/dprakosa/allium/security/policy"
 
 [project.scripts]
 allium = "allium.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["allium*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "allium.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

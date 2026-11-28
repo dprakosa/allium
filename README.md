@@ -1,11 +1,12 @@
 # Allium
 
-[![CI](https://github.com/dprakosa/allium/actions/workflows/ci.yml/badge.svg)](https://github.com/dprakosa/allium/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
 ![License](https://img.shields.io/badge/license-Apache--2.0-green)
 
 Run AI coding agents without giving them your machine. Allium sandboxes the agent on a staged copy of your Git
 repository, asks before it uses the network, and changes nothing until you apply the result.
+
+![allium run: the agent asks for PyPI, fixes the tests, and you review and apply the change](docs/demo.gif)
 
 ## Features
 

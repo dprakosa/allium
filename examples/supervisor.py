@@ -18,6 +18,7 @@ Operator side (~/.config/allium/config.toml), then `allium serve` in the reposit
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -25,6 +26,10 @@ from connectonion import Agent, address, connect
 
 REGISTRIES = {"pypi.org", "files.pythonhosted.org", "registry.npmjs.org"}
 NO_RELAY = "ws://127.0.0.1:9"    # a relay fallback here fails fast and keeps everything local
+
+
+# Outside any workspace: a key under the current directory would be readable by the worker it supervises.
+DEFAULT_KEYS = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "allium-supervisor"
 
 
 def identity(keys: Path) -> dict:
@@ -48,13 +53,17 @@ def connect_to(allium_address: str, ident: dict, port: int, relay: bool):
 def rules_review(event: dict) -> dict:
     """Approve package registries; decline other hosts; try to apply finished work."""
     if event.get("tool") == "apply":
-        print(f"supervisor: applying change set {event['digest'][:16]} ({len(event['changes'])} change(s))")
+        n = len(event["changes"])
+        say("apply", f"change set {event['digest'][:16]} ({n} change{'' if n == 1 else 's'})")
         return {"approved": True, "scope": "once"}
     hosts = {c.removeprefix("net:").split(":")[0] for c in event.get("capabilities", [])}
     ok = hosts <= REGISTRIES
-    print(f"supervisor: {'approve' if ok else 'decline'} network access to {', '.join(sorted(hosts))} "
-          f"for: {event.get('command')!r}")
+    say("approve" if ok else "decline", f"network: {', '.join(sorted(hosts))}  ($ {event.get('command')})")
     return {"approved": ok, "scope": "session"}
+
+
+def say(label: str, text: str) -> None:
+    print(f"{label:>8}  {text}", flush=True)
 
 
 def llm_review(model: str):
@@ -89,7 +98,7 @@ def llm_review(model: str):
         reviewer.current_session = None
         reviewer.input(f"Request: {event.get('description')}\nCommand: {event.get('command')}\n"
                        f"Reason: {event.get('reason')}\nDiff:\n{event.get('diff', '')[:8000]}")
-        print(f"supervisor: {'approve' if decision.get('approved') else 'decline'} {event.get('description')}")
+        say("approve" if decision.get("approved") else "decline", str(event.get("description")))
         return decision or {"approved": False, "feedback": "no decision"}
     return review
 
@@ -100,7 +109,8 @@ def main() -> int:
     ap.add_argument("--allium", metavar="ADDRESS", help="the Allium host's address (printed by `allium serve`)")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--relay", action="store_true", help="reach the host through ConnectOnion's relay")
-    ap.add_argument("--keys", type=Path, default=Path(".supervisor-keys"), help="this supervisor's key directory")
+    ap.add_argument("--keys", type=Path, default=DEFAULT_KEYS,
+                    help=f"this supervisor's key directory (default: {DEFAULT_KEYS})")
     ap.add_argument("--model", help="review with a ConnectOnion LLM agent instead of the built-in rules")
     ap.add_argument("--show-address", action="store_true")
     a = ap.parse_args()
@@ -112,7 +122,19 @@ def main() -> int:
         ap.error("--allium ADDRESS is required")
     review = llm_review(a.model) if a.model else rules_review
     allium = connect_to(a.allium, ident, a.port, a.relay)
-    print(allium.input(a.task, timeout=1800, on_approval=review).text)
+    say("task", a.task)
+    try:
+        text = allium.input(a.task, timeout=1800, on_approval=review).text
+    except ConnectionError as e:                 # e.g. the worker's model provider failed; the work stays staged
+        say("error", str(e))
+        return 1
+    report, sep, verdict = text.rpartition("\n\nAllium: ")
+    if not sep:
+        report, verdict = text, ""
+    say("report", "")
+    print("\n".join("          " + ln for ln in report.strip().splitlines()))
+    if verdict:
+        say("allium", verdict)
     return 0
 
 

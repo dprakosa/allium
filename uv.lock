@@ -7,8 +7,7 @@ resolution-markers = [
 ]
 
 [[package]]
-name = "allium"
-version = "0.2.0.dev0"
+name = "allium-sandbox"
 source = { editable = "." }
 dependencies = [
     { name = "connectonion" },

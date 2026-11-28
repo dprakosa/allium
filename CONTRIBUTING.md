@@ -5,18 +5,30 @@
 Requires the system packages listed in the [README](README.md#requirements) and [uv](https://github.com/astral-sh/uv).
 
 ```bash
-make setup    # .venv with dev dependencies, then `allium doctor`
-make test     # full test suite
-make lint     # ruff
+uv sync --locked --extra dev   # reproducible development environment
+uv run allium doctor           # verify the host can run the sandbox
+make check                     # lint, portable tests and package build
+make test                      # full suite, including sandbox integration tests
 ```
 
-Tests marked `sandbox` need bubblewrap and a systemd user session, which CI runners lack; CI runs
-`pytest -m "not sandbox"`. Please run the full suite locally for changes under `allium/`. Agent tests use a scripted
-model, so no API key is needed.
+Tests marked `sandbox` need bubblewrap and a systemd user session; `make test-unit` runs the portable suite. Run the
+full suite for changes under `allium/` or the security boundary. Agent tests use a scripted model, so no API key or
+network access is needed.
 
 ## Pull requests
 
 - Keep changes focused, and include tests. Security-relevant behaviour needs a test that fails without the change.
 - Start subprocesses only through `allium.hostcmd`; never run git or repository-controlled programs outside the
   sandbox.
-- `make lint` must pass.
+- Update user-facing documentation and `CHANGELOG.md` when behavior changes.
+- `make check` must pass.
+
+## Releases
+
+`allium.__version__` is the single source of truth for the package and CLI version. Before tagging a release:
+
+1. replace the development version and move the relevant changelog entries under a dated heading;
+2. run `uv lock`, `make check` and the full `make test` on a supported host;
+3. build from the tag with `uv build --clear` and publish both artifacts as `allium-sandbox`.
+
+The distribution is named `allium-sandbox`; the import package and executable remain `allium`.

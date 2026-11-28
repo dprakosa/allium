@@ -15,6 +15,7 @@ used only with ``--relay``, and ``host()`` is kept from editing ``~/.claude`` an
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 
 from connectonion import Agent
@@ -26,7 +27,8 @@ from .config import data_dir
 from .errors import AlliumError
 from .profile import Profile
 from .session import Live, Session
-from .text import visible
+from .text import final_text, visible
+from .ui import plural, short
 
 MAX_DIFF = 16 * 1024
 
@@ -58,7 +60,7 @@ class HostedWorker(Agent):
             return "This session's changes were already applied; the session is closed."
         journal.append("turn.start", participant=who, prompt=prompt)
         try:
-            result = super().input(prompt, *args, **kwargs)
+            result = final_text(super().input(prompt, *args, **kwargs))
         except BaseException as e:               # e.g. the model provider failed; the staged work is kept
             journal.append("agent.error", participant=who, error=f"{type(e).__name__}: {e}")
             journal.append("turn.end", participant=who, error=f"{type(e).__name__}: {e}")
@@ -74,7 +76,7 @@ class HostedWorker(Agent):
         if not changes:
             return "Allium: no staged changes."
         b, diff = self.live.review()
-        summary = f"{len(changes)} staged change(s), change set {b.digest[:16]}"
+        summary = f"{plural(len(changes), 'staged change')}, change set {b.digest[:16]}"
         io = getattr(self, "io", None)
         if io is None:
             return f"Allium: {summary}."
@@ -88,9 +90,9 @@ class HostedWorker(Agent):
             return f"Allium: {summary}; not applied (declined). It stays staged for the operator."
         try:
             self.live.apply(b.digest, who)
-        except Unauthorised as e:
-            return (f"Allium: {summary}; not applied: {e}. It stays staged; the operator can review it with "
-                    f"`allium diff` and apply it with `allium apply {b.digest[:16]}`.")
+        except Unauthorised:
+            return (f"Allium: {summary}; not applied: {short(who)} may not apply (identity is not authority). "
+                    f"It stays staged for the operator (allium apply {b.digest[:16]}).")
         return f"Allium: applied {summary} on behalf of {who}."
 
 
@@ -137,11 +139,16 @@ def serve(start: Path, llm, profile: Profile, participants: list[Participant], *
         session.journal.append("host.start", address=address, port=port, relay=relay,
                                participants=[{"name": p.name, "id": p.id, "may_grant": list(p.may_grant)}
                                              for p in participants], likely_secrets=warnings)
-        on_ready({"address": address, "port": port, "session": session.id, "warnings": warnings})
-        try:
-            host(worker, port=port, co_dir=co_dir, trust="strict", whitelist=[p.id.removeprefix("co:")
-                                                                              for p in participants],
-                 listen=[], **({} if relay else {"relay_url": None}))
-        finally:
-            session.journal.append("host.stop")
+        on_ready({"address": address, "port": port, "session": session.id, "warnings": warnings,
+                  "journal": str(session.journal.path)})
+        # ConnectOnion's banner, connection log and tracebacks go to the session's host.log; the terminal shows the
+        # journal (its live view holds the original stderr).
+        with open(session.dir / "host.log", "a", encoding="utf-8") as log, contextlib.redirect_stdout(log), \
+                contextlib.redirect_stderr(log):
+            try:
+                host(worker, port=port, co_dir=co_dir, trust="strict", whitelist=[p.id.removeprefix("co:")
+                                                                                  for p in participants],
+                     listen=[], **({} if relay else {"relay_url": None}))
+            finally:
+                session.journal.append("host.stop")
     return session

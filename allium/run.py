@@ -21,6 +21,7 @@ from .agent import build_agent
 from .errors import AlliumError
 from .profile import Profile
 from .session import Session, operator
+from .text import final_text
 
 RESUME_PROMPT = ("The operator interrupted you{guidance}. Continue the task from where you stopped; re-check the "
                  "current state before acting.")
@@ -75,6 +76,7 @@ def execute(start: Path, task: str, llm, profile: Profile, ui: RunUI | None = No
             session.journal.append("turn.start", turn=turns, prompt=prompt)
             io = _SessionIO(WebSocketIO)
             summary, error, interrupted = _turn(agent, prompt, io, ui, session)
+            summary = final_text(summary)
             session.journal.append("turn.end", turn=turns, interrupted=interrupted, error=error, summary=summary)
             if interrupted and error is None:
                 guidance = ui.resume()
