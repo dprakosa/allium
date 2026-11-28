@@ -12,3 +12,6 @@ dist/
 
 # ConnectOnion local state
 .co/
+
+# Local secrets
+.env*

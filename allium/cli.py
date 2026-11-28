@@ -338,7 +338,8 @@ def _show_journal(path: Path, a, verify) -> int:
             summary += f"  {d['reason']}"
         if rec["kind"] == "exec":
             summary += f"  -> exit {d['exit_code']}, {d.get('staged_count', 0)} staged"
-        print(f"{rec['seq']:>4} {when} {rec['actor']:<16} {rec['kind']:<22} {summary}")
+        summary = " ".join(str(summary).split())
+        print(f"{rec['seq']:>4} {when} {rec['actor']:<16} {rec['kind']:<22} {summary[:160]}")
     return 0
 
 

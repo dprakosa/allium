@@ -35,10 +35,11 @@ allium doctor
 
 ## Usage
 
-Let an agent work on a task (model access via ConnectOnion's `co auth`):
+Let an agent work on a task:
 
 ```bash
-allium run "make the failing tests pass"
+allium run "make the failing tests pass"                            # ConnectOnion models (co auth)
+GEMINI_API_KEY=... allium run --model gemma-4-26b-a4b-it "..."      # or a Google AI Studio key
 ```
 
 Or run commands in the sandbox yourself:
