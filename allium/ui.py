@@ -103,6 +103,53 @@ def short(text: str, names: dict[str, str] | None = None) -> str:
     return _CO_ADDRESS.sub(lambda m: m[1] + "…", text)
 
 
+def room(used: int = 0) -> int:
+    """Columns left for a message after the label column (and ``used`` more), on this terminal."""
+    import shutil
+
+    return max(30, shutil.get_terminal_size((100, 24)).columns - LABEL - 2 - used)
+
+
+def wrapped(label: str, text: str, *names: str, stream: TextIO | None = None) -> None:
+    """A status line whose message wraps under itself, aligned with the other messages."""
+    import textwrap
+
+    lines = textwrap.wrap(text, room(), break_long_words=True, break_on_hyphens=False) or [""]
+    say(label, lines[0], *names, stream=stream)
+    for ln in lines[1:]:
+        more(ln, stream)
+
+
+def markdown(text: str, stream: TextIO | None = None) -> None:
+    """The agent's report, rendered as Markdown and wrapped to the terminal (plain text when not a terminal)."""
+    stream = stream if stream is not None else sys.stdout
+    if not color_on(stream):
+        print(text, file=stream)
+        return
+    import shutil
+
+    from rich.console import Console
+    from rich.markdown import Markdown
+    from rich.theme import Theme
+
+    width = min(shutil.get_terminal_size((100, 24)).columns, 100)
+    theme = Theme({"markdown.code": "bold cyan", "markdown.code_block": "cyan"})
+    Console(file=stream, width=width, force_terminal=True, highlight=False, theme=theme).print(
+        Markdown(text, code_theme="ansi_dark"))
+
+
+def fit(text: str, width: int) -> str:
+    return text if len(text) <= width else text[:width - 1] + "…"
+
+
+def command(text: str, width: int | None = None, stream: TextIO | None = None) -> str:
+    """A command on one line: the first line, shortened to the terminal, and how many lines follow."""
+    lines = text.strip("\n").splitlines() or [""]
+    width = width or room(12)
+    first = lines[0] if len(lines[0]) <= width else lines[0][:width - 1] + "…"
+    return first + (style(f"  +{len(lines) - 1} lines", "dim", stream=stream) if len(lines) > 1 else "")
+
+
 def digest(d: str, stream: TextIO | None = None) -> str:
     """A change-set digest, shortened and highlighted like a git commit hash."""
     return style(d[:16], "yellow", stream=stream)
@@ -141,7 +188,8 @@ def event(rec: dict, names: dict[str, str] | None = None, stream: TextIO | None 
         return ln("task", s(d.get("prompt", "")))
     if kind == "exec":
         staged = f" · {plural(d['staged_count'], 'staged change')}" if d.get("staged_count") else ""
-        return ln("$", f"{s(d['command'], 100)}  {status(d['exit_code'], stream)}{dim(staged)}", "dim")
+        shown = command(short(visible(str(d["command"])), names), room(30), stream)
+        return ln("$", f"{shown}  {status(d['exit_code'], stream)}{dim(staged)}", "dim")
     if kind == "capability.requested":
         return ln("request", hosts(d.get("capabilities", []), "cyan", stream), "yellow")
     if kind == "capability.decided":

@@ -10,11 +10,15 @@ All notable changes to this project are documented here. The format follows
 
 - `allium run` shows grants and blocked connections as they happen, from the journal, like `allium serve`.
 - Decisions in the journal record the requested capabilities.
+- OpenAI `gpt-6` models work with tools (`reasoning_effort` is sent as `none`, as the endpoint requires).
 
 ### Changed
 
 - Terser CLI output: explanatory hints removed; hosts, digests and exit codes are coloured; repeated lines are
   shown once.
+- `allium run` renders the agent's report as Markdown; long commands and output fit the terminal, and
+  multi-line commands show their first line and a line count.
+- The README demo is a real `allium run` with a live model.
 
 ## [0.2.0] - 2026-11-29
 

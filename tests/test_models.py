@@ -22,3 +22,15 @@ def test_a_missing_key_is_a_clear_error(monkeypatch, model, var):
         monkeypatch.delenv(v, raising=False)
     with pytest.raises(AlliumError, match=var):
         make_llm(model)
+
+
+def test_gpt_6_models_send_tools_without_reasoning_effort(monkeypatch):
+    from connectonion.core.llm import OpenAILLM
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    sent = {}
+    monkeypatch.setattr(OpenAILLM, "complete", lambda self, messages, tools=None, **kw: sent.update(kw, tools=tools))
+    make_llm("gpt-6-luna").complete([{"role": "user", "content": "hi"}], tools=[{"name": "shell"}])
+    assert sent == {"reasoning_effort": "none", "tools": [{"name": "shell"}]}
+    sent.clear()
+    make_llm("gpt-5.5").complete([{"role": "user", "content": "hi"}], tools=[{"name": "shell"}])
+    assert "reasoning_effort" not in sent

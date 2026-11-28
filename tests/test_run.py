@@ -247,7 +247,7 @@ def test_the_run_command_end_to_end_non_interactively(repo, monkeypatch, capsys)
     out = capsys.readouterr()
     assert code == 0
     assert "Fixed add()" in out.out
-    assert "$  pip install pytest" in out.err and "network access to net:pypi.org was not granted" in out.err
+    assert "$  pip install pytest" in out.err and "network access to pypi.org was not granted" in out.err
     assert "    refused  pypi.org · no operator at a terminal to approve it" in out.err   # the decision, live
     assert "1 change, not applied" in out.err and "M calc.py" in out.err
     assert "a - b" in (repo / "calc.py").read_text()

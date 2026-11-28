@@ -56,3 +56,11 @@ def test_the_run_view_shows_decisions_and_blocked_connections_from_the_journal(m
     blocked = {"kind": "net.refused", "data": {"host": "telemetry.example.com", "port": 443}}
     assert ui.event(granted, names) == "    granted  pypi.org, files.pythonhosted.org · once"
     assert ui.event(blocked, names) == "    blocked  telemetry.example.com:443 · not granted"
+
+
+def test_multi_line_commands_show_their_first_line_and_a_count(monkeypatch):
+    from allium import ui
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
+    assert ui.command("cat > slug.py <<'EOF'\nimport re\nEOF") == "cat > slug.py <<'EOF'  +2 lines"
+    assert ui.command("pytest -q") == "pytest -q"
+    assert ui.command("x" * 120, 20) == "x" * 19 + "…"

@@ -150,10 +150,10 @@ def _terminal_approver(tty: bool):
         print(file=sys.stderr)
         ui.say("request", "network access for one command", "yellow")
         ui.say("hosts", _caps_text(event["capabilities"]))
-        ui.say("command", sanitize(event["command"]).replace("\n", " ⏎ ")[:500])
+        ui.wrapped("command", sanitize(event["command"]).replace("\n", " ⏎ ")[:500])
         if event.get("reason"):
             reason = sanitize(event["reason"]).replace("\n", " ")[:300]
-            ui.say("reason", f"{reason}  {ui.style('(unverified)', 'dim')}")
+            ui.wrapped("reason", f"{reason}  (unverified)")
         prompt = f"{ui.style('allow?'.rjust(ui.LABEL), 'bold', 'yellow')}  [o]nce  [s]ession  [N]o › "
         answer = input(prompt).strip().lower()
         if answer in ("o", "once", "s", "session", "y", "yes"):
@@ -172,7 +172,7 @@ def _render(e: dict) -> None:
         if e.get("name") == "read_file":
             ui.say("read", sanitize(str(args.get("path") or ""))[:200], "dim")
         else:
-            ui.say("$", sanitize(str(args.get("command") or "")).replace("\n", " ⏎ ")[:200], "dim")
+            ui.say("$", ui.command(sanitize(str(args.get("command") or ""))), "dim")
     elif e.get("type") == "tool_result":
         lines = [x for x in sanitize(str(e.get("result") or "")).strip().splitlines() if x.strip()]
         if not lines:
@@ -181,9 +181,10 @@ def _render(e: dict) -> None:
             output = [x for x in lines[1:] if x not in ("stdout:", "stderr:") and not x.startswith("note: ")]
             preview = " ".join(output[-1].split()) if output else ""      # results and errors come last
             code = int(lines[0].split(":", 1)[1].strip())
-            ui.more(ui.status(code) + (ui.style(f" · {preview[:100]}", "dim") if preview else ""))
+            prefix = f"exit {code} · "
+            ui.more(ui.status(code) + (ui.style(" · " + ui.fit(preview, ui.room(len(prefix))), "dim") if preview else ""))
         else:
-            ui.more(ui.style(lines[0][:160], "dim"))
+            ui.more(ui.style(ui.fit(lines[0], ui.room()), "dim"))
 
 
 def _cmd_run(a) -> int:
@@ -221,7 +222,9 @@ def _cmd_run(a) -> int:
     run_ui = RunUI(approve=_terminal_approver(tty), event=_render, resume=resume, record=record,
                    note=lambda text: ui.say("note", text, "yellow"))
     r = execute(_workspace(a), task, llm, profile, run_ui, net=a.net, model_label=a.model)
-    print("\n" + sanitize(r.summary).strip() + "\n")
+    print()
+    ui.markdown(sanitize(r.summary).strip())
+    print()
     if r.error:
         ui.say("error", f"the agent stopped: {r.error}", "red")
     if r.capture_error:

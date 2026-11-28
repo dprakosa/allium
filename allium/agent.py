@@ -126,7 +126,8 @@ def build_tools(live: Live, authority: Authority) -> list:
                 grant = authority.decide(req, approver, bool(reply.get("approved")), reply.get("scope", "once"),
                                          reply.get("feedback") or "")
                 if not grant.approved:
-                    return f"Not run: network access to {', '.join(missing)} was not granted ({grant.reason})."
+                    hosts = ", ".join(c.removeprefix("net:") for c in missing)
+                    return f"Not run: network access to {hosts} was not granted ({grant.reason})."
         return format_outcome(live.run(command, grant=grant, cancel=_cancel_fn(agent)))
 
     def read_file(path: str, agent=None) -> str:
@@ -176,4 +177,11 @@ def make_llm(model: str):
         # AI Studio rate-limits per minute (429) and sheds load (503); the OpenAI client retries both with backoff,
         # but its default of 2 retries ends the turn within seconds.
         llm.client = llm.client.with_options(max_retries=GOOGLE_RETRIES)
+    if model.startswith("gpt-6"):
+        # OpenAI's chat-completions endpoint refuses tools for these models unless reasoning_effort is "none".
+        complete = llm.complete
+
+        def complete_with_tools(messages, tools=None, **kwargs):
+            return complete(messages, tools=tools, **{"reasoning_effort": "none", **kwargs})
+        llm.complete = complete_with_tools
     return llm
