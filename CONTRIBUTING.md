@@ -1,34 +1,22 @@
 # Contributing
 
-Thanks for your interest in Allium.
+## Setup
 
-## Development setup
-
-You need Linux with the prerequisites listed in the [README](README.md#install), Python 3.12+ and
-[uv](https://github.com/astral-sh/uv).
+Requires the system packages listed in the [README](README.md#requirements) and [uv](https://github.com/astral-sh/uv).
 
 ```bash
-make setup        # .venv with Allium and the dev dependencies, then `allium doctor`
-make test         # the full suite, including the sandbox tests
-make lint
+make setup    # .venv with dev dependencies, then `allium doctor`
+make test     # full test suite
+make lint     # ruff
 ```
 
-The sandbox tests (marked `sandbox`) need bubblewrap and a systemd user session with delegated cgroups, which hosted
-CI runners do not provide. CI runs the rest: `pytest -m "not sandbox"`. Run the full suite locally before sending a
-change that touches `allium/sandbox/`, `session.py`, `bundle.py`, `proxy.py` or `agent.py`.
+Tests marked `sandbox` need bubblewrap and a systemd user session, which CI runners lack; CI runs
+`pytest -m "not sandbox"`. Please run the full suite locally for changes under `allium/`. Agent tests use a scripted
+model, so no API key is needed.
 
-The agent tests use a scripted model (`tests/scripted_llm.py`), so no API key is needed. The staging property test
-runs 25 examples by default; `ALLIUM_EXAMPLES=1000 make test` runs a longer pass.
+## Pull requests
 
-## Guidelines
-
-- Keep changes focused on Allium's purpose: bounded autonomy for agents with a shell. A feature should strengthen
-  the boundary, the grants, staged changes or the journal, or make them easier to use.
-- Security-relevant behaviour needs a test that would fail without it, ideally checked from inside a real sandbox.
-- Start helper processes only through `allium.hostcmd` (a test enforces this).
-- Never run git, or any repository-controlled program, on the trusted side.
-- `ruff check allium tests` must pass.
-
-## Reporting security issues
-
-Please don't open public issues for vulnerabilities; see [SECURITY.md](SECURITY.md).
+- Keep changes focused, and include tests. Security-relevant behaviour needs a test that fails without the change.
+- Start subprocesses only through `allium.hostcmd`; never run git or repository-controlled programs outside the
+  sandbox.
+- `make lint` must pass.
