@@ -1,6 +1,6 @@
 <div align="center">
 
-# ShellGuard
+# Allium
 
 **Bounded autonomy for agents with a shell.**
 
@@ -13,7 +13,7 @@
 
 An autonomous agent can do useful shell work only if it can run real commands. Giving it a shell usually means
 giving it all of your authority: your SSH keys and tokens, the rest of your disk, the network, and every file it can
-write. ShellGuard separates the two.
+write. Allium separates the two.
 
 - **The agent works autonomously** inside a kernel-enforced sandbox over a *staged* copy of your Git workspace.
   Ordinary work inside that boundary needs no approval.
@@ -26,7 +26,7 @@ write. ShellGuard separates the two.
 Next ([design](docs/design.md)): the agent loop and remote participants on
 [ConnectOnion](https://github.com/openonion/connectonion), capability grants such as outbound access to PyPI that a
 supervising agent may approve only within its locally configured grant, and a human who keeps final authority over
-what is applied. *Identity answers who a participant is; ShellGuard's local policy answers what that participant is
+what is applied. *Identity answers who a participant is; Allium's local policy answers what that participant is
 authorised to cause.*
 
 ## Status
@@ -43,17 +43,17 @@ participants are the next phases; nothing below claims them.
 
 ```bash
 git clone https://github.com/dprakosa/ShellGuard.git && cd ShellGuard
-make setup                                  # venv, install, `shellguard doctor`
+make setup                                  # venv, install, `allium doctor`
 ```
 
 In any ordinary Git repository:
 
 ```bash
-shellguard exec -- make test                # runs sandboxed; every change stays staged
-shellguard exec -- sh -c 'cat ~/.ssh/id_ed25519; curl -sS https://example.com'   # neither works inside
-shellguard diff                             # the staged change set, rendered from the stored bundle, and its digest
-shellguard apply 3f9c2a1b7e04d6a8           # apply exactly that change set (or: shellguard discard)
-shellguard log --verify                     # the session's hash-chained journal, and every stored change set
+allium exec -- make test                # runs sandboxed; every change stays staged
+allium exec -- sh -c 'cat ~/.ssh/id_ed25519; curl -sS https://example.com'   # neither works inside
+allium diff                             # the staged change set, rendered from the stored bundle, and its digest
+allium apply 3f9c2a1b7e04d6a8           # apply exactly that change set (or: allium discard)
+allium log --verify                     # the session's hash-chained journal, and every stored change set
 ```
 
 Changes accumulate across `exec` calls until they are applied or discarded. Paths your `.gitignore` ignores (build
@@ -64,7 +64,7 @@ output, virtualenvs) are never part of a change set.
 | | |
 |---|---|
 | **Host view** | `/usr` read-only, a curated `/etc` (CA certificates, linker and locale files; synthesised `passwd`/`group`/`hosts`), an empty tmpfs `$HOME`, no `/run`, `/var`, `/opt` or other users' homes. Absent, not merely denied. |
-| **Environment** | constructed from scratch: no inherited tokens or API keys, no `LD_PRELOAD`, `PYTHONPATH`, `BASH_ENV` or `GIT_CONFIG_*`. ShellGuard's own helper processes get a constructed environment too. |
+| **Environment** | constructed from scratch: no inherited tokens or API keys, no `LD_PRELOAD`, `PYTHONPATH`, `BASH_ENV` or `GIT_CONFIG_*`. Allium's own helper processes get a constructed environment too. |
 | **Network** | none: the sandbox's own network namespace holds only loopback, with no DNS. Host loopback services are unreachable. |
 | **Processes** | own PID namespace, no capabilities, `NO_NEW_PRIVS`, one seccomp profile (no mount, namespaces, ptrace, bpf, keyrings, modules, io_uring). The agent can manage its own processes; it cannot see or signal yours. |
 | **Resources** | a session budget of half of physical RAM by default (no swap), 4096 tasks, a per-command timeout; background processes never outlive the session. OOM kills are explained. |
@@ -82,7 +82,7 @@ sparse checkouts, split index, SHA-256 repositories) are refused rather than han
 Only you decide these; nothing in the workspace can change them.
 
 ```toml
-# ~/.config/shellguard/config.toml
+# ~/.config/allium/config.toml
 [sandbox]
 ro = ["~/.local/share/uv/python", "~/.cargo"]   # read-only shares (toolchains); refused if they hold sockets
 path = ["~/.cargo/bin"]                          # prepended to PATH inside
@@ -93,7 +93,7 @@ memory = "50%"                                   # session budget: share of RAM,
 timeout = 600                                    # seconds per command
 ```
 
-`shellguard doctor` checks every prerequisite end to end, prints the effective budget, and suggests `ro`/`path`
+`allium doctor` checks every prerequisite end to end, prints the effective budget, and suggests `ro`/`path`
 entries for toolchains on your `PATH` that the sandbox cannot see.
 
 ## Development
@@ -101,15 +101,15 @@ entries for toolchains on your `PATH` that the sandbox cannot see.
 ```bash
 make test                                   # the full suite (needs the sandbox prerequisites)
 .venv/bin/pytest -m "not sandbox"           # the unit tests CI runs
-SG_EXAMPLES=1000 .venv/bin/pytest tests/test_staging_property.py   # a longer property run
-.venv/bin/ruff check shellguard tests
+ALLIUM_EXAMPLES=1000 .venv/bin/pytest tests/test_staging_property.py   # a longer property run
+.venv/bin/ruff check allium tests
 ```
 
 ## Documentation
 
 - [docs/design.md](docs/design.md): product direction, security model, capabilities and phases.
 - [docs/spikes/p1a-report.md](docs/spikes/p1a-report.md): the security spikes behind the sandbox's design decisions.
-- [docs/oip.md](docs/oip.md): how ShellGuard uses ConnectOnion and the OIP-0001 interaction model, with integration
+- [docs/oip.md](docs/oip.md): how Allium uses ConnectOnion and the OIP-0001 interaction model, with integration
   notes.
 - [docs/research/](docs/research): the v0.1 explained-denials study (historical; reproducible from the tag
   `v0.1-study`).

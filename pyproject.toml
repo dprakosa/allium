@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "shellguard"
+name = "allium"
 version = "0.1.0"
 description = "Bounded autonomy for agents with a shell: a staged, kernel-enforced workspace sandbox"
 readme = "README.md"
@@ -40,15 +40,15 @@ Repository = "https://github.com/dprakosa/ShellGuard"
 Issues = "https://github.com/dprakosa/ShellGuard/issues"
 
 [project.scripts]
-shellguard = "shellguard.cli:main"
+allium = "allium.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["shellguard*"]
+include = ["allium*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
-  "sandbox: needs bubblewrap and a systemd user session with delegated cgroups (see `shellguard doctor`)",
+  "sandbox: needs bubblewrap and a systemd user session with delegated cgroups (see `allium doctor`)",
 ]
 
 [tool.ruff]

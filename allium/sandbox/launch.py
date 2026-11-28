@@ -1,6 +1,6 @@
 """Enter a running sandbox and execute one command under full confinement.
 
-Executed as ``python -I -m shellguard.sandbox.launch exec ...`` in a fresh, single-threaded interpreter
+Executed as ``python -I -m allium.sandbox.launch exec ...`` in a fresh, single-threaded interpreter
 (``setns(CLONE_NEWUSER)`` refuses multithreaded callers), already placed in its own cgroup v2 scope by ``systemd-run``:
 
 1. open this scope's cgroup counters (memory.events, pids.events) *before* leaving the host mount namespace, so they
@@ -198,7 +198,7 @@ def cmd_exec(a: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="shellguard.sandbox.launch")
+    p = argparse.ArgumentParser(prog="allium.sandbox.launch")
     sub = p.add_subparsers(dest="cmd", required=True)
     e = sub.add_parser("exec")
     e.add_argument("--pid", type=int, required=True)

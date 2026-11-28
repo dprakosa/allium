@@ -32,13 +32,13 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
-from .errors import ShellGuardError
+from .errors import AlliumError
 from .manifest import sha256_fd
 
-VERSION = "shellguard-changes/1"
+VERSION = "allium-changes/1"
 
 
-class BundleError(ShellGuardError):
+class BundleError(AlliumError):
     pass
 
 
@@ -321,7 +321,7 @@ def _materialise(root_fd: int, bundle: Path, rel: str, state: dict | None) -> No
             if st is not None:
                 os.unlink(name, dir_fd=pfd)
             return
-        tmp = f".shellguard-tmp-{os.getpid()}-{name}"[:255]
+        tmp = f".allium-tmp-{os.getpid()}-{name}"[:255]
         if state["type"] == "symlink":
             os.symlink(state["target"], tmp, dir_fd=pfd)
         else:

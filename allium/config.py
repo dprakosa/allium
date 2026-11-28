@@ -1,4 +1,4 @@
-"""Paths and resource ceilings: one source of truth for the sandbox, its session budget and ShellGuard's state."""
+"""Paths and resource ceilings: one source of truth for the sandbox, its session budget and Allium's state."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-SLICE_PREFIX = "shellguard"  # systemd turns '-' into hierarchy: shellguard.slice/shellguard-<run>.slice
+SLICE_PREFIX = "allium"  # systemd turns '-' into hierarchy: allium.slice/allium-<run>.slice
 
 
 def runtime_dir() -> Path:
@@ -19,7 +19,7 @@ def runtime_dir() -> Path:
             "XDG_RUNTIME_DIR is not set (no systemd user session?)",
             "log in through a systemd-managed session so /run/user/$UID exists",
         )
-    return Path(xdg) / "shellguard"
+    return Path(xdg) / "allium"
 
 
 @dataclass(frozen=True)
@@ -61,12 +61,12 @@ class SandboxConfig:
 def state_dir() -> Path:
     """Sessions, staged trees, change sets and journals. Never inside a workspace; never mounted in a sandbox."""
     base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
-    return Path(base) / "shellguard"
+    return Path(base) / "allium"
 
 
 def config_file() -> Path:
     base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / "shellguard" / "config.toml"
+    return Path(base) / "allium" / "config.toml"
 
 
 # Session resource budget. Real builds, package managers and test suites need far more than a fixed 256 MiB per
@@ -89,7 +89,7 @@ def mem_total() -> int:
 
 def memory_bytes(spec: str | int) -> int:
     """'50%' (of physical RAM), '6G', '512M', or a byte count; rounded down to whole pages."""
-    from .errors import ShellGuardError
+    from .errors import AlliumError
 
     s = str(spec).strip().upper().removesuffix("B")
     try:
@@ -103,9 +103,9 @@ def memory_bytes(spec: str | int) -> int:
         else:
             n = int(s)
     except ValueError:
-        raise ShellGuardError(f"invalid memory limit {spec!r} (use e.g. \"50%\", \"6G\" or \"512M\")") from None
+        raise AlliumError(f"invalid memory limit {spec!r} (use e.g. \"50%\", \"6G\" or \"512M\")") from None
     if n < MIN_MEMORY:
-        raise ShellGuardError(f"memory limit {spec!r} is below {MIN_MEMORY // 1024**2} MiB: too small to be useful")
+        raise AlliumError(f"memory limit {spec!r} is below {MIN_MEMORY // 1024**2} MiB: too small to be useful")
     return n // 4096 * 4096
 
 

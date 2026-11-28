@@ -1,6 +1,6 @@
 PY ?= 3.12
 VENV := .venv
-SG := $(VENV)/bin/shellguard
+SG := $(VENV)/bin/allium
 
 .PHONY: setup test clean
 
@@ -10,7 +10,7 @@ setup:
 	uv pip install -q --python $(VENV)/bin/python -e '.[dev]'
 	$(SG) doctor
 
-## The full suite (sandbox tests need the prerequisites `shellguard doctor` checks).
+## The full suite (sandbox tests need the prerequisites `allium doctor` checks).
 test:
 	$(VENV)/bin/pytest -q
 

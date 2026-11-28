@@ -1,4 +1,4 @@
-"""F-1: every helper process ShellGuard starts gets a constructed environment.
+"""F-1: every helper process Allium starts gets a constructed environment.
 
 Found in P1a: the `systemctl` helpers inherited the operator's environment, so an inherited LD_PRELOAD ran
 inside them. The static test keeps any module from calling `subprocess` directly; the sandbox test proves the
@@ -15,9 +15,9 @@ from pathlib import Path
 
 import pytest
 
-from shellguard import hostcmd
+from allium import hostcmd
 
-PKG = Path(__file__).resolve().parent.parent / "shellguard"
+PKG = Path(__file__).resolve().parent.parent / "allium"
 SPAWNS = {"run", "Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput"}
 ALLOWED: set[tuple[str, str]] = set()   # no exceptions
 
@@ -46,7 +46,7 @@ def _direct_calls() -> list[tuple[str, str, int]]:
 
 def test_no_module_starts_helpers_outside_hostcmd():
     offending = [c for c in _direct_calls() if (Path(c[0]).name, c[1]) not in ALLOWED]
-    assert offending == [], f"start helper processes through shellguard.hostcmd: {offending}"
+    assert offending == [], f"start helper processes through allium.hostcmd: {offending}"
 
 
 def test_host_env_is_constructed(monkeypatch):
@@ -68,8 +68,8 @@ def test_hostcmd_refuses_a_caller_supplied_environment():
 def test_ld_preload_reaches_no_helper_process(tmp_path, monkeypatch, staged_ready, state):
     """A full session exec (systemd-run, bwrap, systemctl, the launcher, the sandboxed command) with LD_PRELOAD set
     in the controller's environment: no process but the controller itself may load it."""
-    from shellguard.profile import Profile
-    from shellguard.session import Session
+    from allium.profile import Profile
+    from allium.session import Session
 
     from .conftest import make_repo
 

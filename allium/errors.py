@@ -1,13 +1,13 @@
-"""Exceptions that make failure explicit. Nothing in ShellGuard falls back to
+"""Exceptions that make failure explicit. Nothing in Allium falls back to
 running a command without the sandbox: if a prerequisite is missing we raise
 SandboxUnavailable and stop."""
 
 
-class ShellGuardError(Exception):
+class AlliumError(Exception):
     """Base class."""
 
 
-class SandboxUnavailable(ShellGuardError):
+class SandboxUnavailable(AlliumError):
     """A sandbox prerequisite is missing or broken. Carries a fix hint."""
 
     def __init__(self, what: str, fix: str = ""):
@@ -16,5 +16,5 @@ class SandboxUnavailable(ShellGuardError):
         super().__init__(f"{what}" + (f"\n  fix: {fix}" if fix else ""))
 
 
-class EnvFailure(ShellGuardError):
+class EnvFailure(AlliumError):
     """The disposable target environment failed to start or was lost."""

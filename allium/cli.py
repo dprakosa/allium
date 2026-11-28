@@ -1,11 +1,11 @@
-"""`shellguard` command line.
+"""`allium` command line.
 
-    shellguard exec [-C DIR] [--ro PATH] [--path DIR] [--env K=V] [--timeout S] [--memory M] -- COMMAND...
-    shellguard diff [-C DIR]                  review the staged change set (prints its digest)
-    shellguard apply DIGEST [-C DIR]          apply exactly that reviewed change set to the workspace
-    shellguard discard [-C DIR]               drop the staged changes
-    shellguard log [SESSION] [--verify]       list sessions, or show or verify a session's journal
-    shellguard doctor [--fix]                 prerequisites (and clean up after crashed runs)
+    allium exec [-C DIR] [--ro PATH] [--path DIR] [--env K=V] [--timeout S] [--memory M] -- COMMAND...
+    allium diff [-C DIR]                  review the staged change set (prints its digest)
+    allium apply DIGEST [-C DIR]          apply exactly that reviewed change set to the workspace
+    allium discard [-C DIR]               drop the staged changes
+    allium log [SESSION] [--verify]       list sessions, or show or verify a session's journal
+    allium doctor [--fix]                 prerequisites (and clean up after crashed runs)
 
 Exit codes: a command's own exit code for `exec` (124 if stopped by the timeout); otherwise 0 ok, 3 refused or
 unavailable, 4 journal verification failed.
@@ -21,7 +21,7 @@ import sys
 import time
 from pathlib import Path
 
-from .errors import SandboxUnavailable, ShellGuardError
+from .errors import AlliumError, SandboxUnavailable
 
 
 def _out(obj, as_json: bool, text: str = "") -> None:
@@ -51,7 +51,7 @@ def _cmd_doctor(a) -> int:
             p = load()
             print(f"\nSession budget: memory {_size(p.memory_bytes())} (memory = {p.memory!r}), {p.tasks} tasks, "
                   f"{p.timeout:.0f}s per command; change it under [limits] in {_config_file()}")
-        except ShellGuardError as e:
+        except AlliumError as e:
             print(f"\nSession budget: invalid configuration: {e}")
             ok = False
         if suggestions:
@@ -87,20 +87,20 @@ def _summary(ch: list[tuple[str, str]]) -> str:
         return "no staged changes"
     shown = "\n".join(f"  {code} {path}" for code, path in ch[:20])
     more = f"\n  ... and {len(ch) - 20} more" if len(ch) > 20 else ""
-    return f"{len(ch)} staged change(s), not applied:\n{shown}{more}\nreview with `shellguard diff`"
+    return f"{len(ch)} staged change(s), not applied:\n{shown}{more}\nreview with `allium diff`"
 
 
 def _cmd_exec(a) -> int:
     from .session import Session
 
     if not a.command:
-        raise ShellGuardError("usage: shellguard exec [options] -- COMMAND...")
+        raise AlliumError("usage: allium exec [options] -- COMMAND...")
     argv = a.command[1:] if a.command[0] == "--" else a.command
     command = argv[0] if len(argv) == 1 else " ".join(shlex.quote(x) for x in argv)
     profile = _profile(a)
     session, ws, warnings = Session.open(_workspace(a))
     for w in warnings:
-        print(f"shellguard: note: {w} looks like a secret and is readable inside the sandbox", file=sys.stderr)
+        print(f"allium: note: {w} looks like a secret and is readable inside the sandbox", file=sys.stderr)
     out = session.exec(command, profile)
     r = out.result
     sys.stdout.write(r.stdout)
@@ -109,18 +109,18 @@ def _cmd_exec(a) -> int:
     sys.stdout.flush()
     sys.stderr.write(r.stderr)
     if r.timed_out:
-        sys.stderr.write(f"\nshellguard: stopped after {profile.timeout:.0f}s (--timeout)\n")
+        sys.stderr.write(f"\nallium: stopped after {profile.timeout:.0f}s (--timeout)\n")
     if r.report.get("oom_kills"):
-        sys.stderr.write(f"\nshellguard: the sandbox's memory limit ({_size(profile.memory_bytes())}, "
+        sys.stderr.write(f"\nallium: the sandbox's memory limit ({_size(profile.memory_bytes())}, "
                          f"memory = {profile.memory!r}) killed {r.report['oom_kills']} process(es); raise it with "
                          f"--memory or [limits] memory in {_config_file()}\n")
     if a.json:
         print(json.dumps({"session": session.id, "exit_code": r.exit_code, "timed_out": r.timed_out,
                           "staged": [list(c) for c in out.changes]}), file=sys.stderr)
     elif out.capture_error:
-        print(f"\nshellguard: changes are staged but cannot be summarised: {out.capture_error}", file=sys.stderr)
+        print(f"\nallium: changes are staged but cannot be summarised: {out.capture_error}", file=sys.stderr)
     else:
-        print(f"\nshellguard: {_summary(out.changes)}", file=sys.stderr)
+        print(f"\nallium: {_summary(out.changes)}", file=sys.stderr)
     return 124 if r.timed_out else (r.exit_code if r.exit_code >= 0 else 128 - r.exit_code)
 
 
@@ -139,7 +139,7 @@ def _cmd_diff(a) -> int:
     sys.stdout.write(text)
     for d in b.dropped:
         print(f"(not included: {d} is a socket, FIFO or device)")
-    print(f"\nchange set {b.digest}\napply exactly this with: shellguard apply {b.digest[:16]}")
+    print(f"\nchange set {b.digest}\napply exactly this with: allium apply {b.digest[:16]}")
     return 0
 
 
@@ -177,7 +177,7 @@ def _cmd_log(a) -> int:
     else:
         s = Session.current(ws) or (Session.all_for(ws) or [None])[-1]
         if s is None:
-            raise ShellGuardError(f"no sessions for {ws}")
+            raise AlliumError(f"no sessions for {ws}")
     return _show_journal(s.journal.path, a, verify=lambda: s.verify(expect_head=a.expect_head))
 
 
@@ -205,7 +205,7 @@ def _show_journal(path: Path, a, verify) -> int:
 
 # ------------------------------------------------------------------- parser
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="shellguard", description=__doc__,
+    p = argparse.ArgumentParser(prog="allium", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -228,7 +228,7 @@ def build_parser() -> argparse.ArgumentParser:
     df.set_defaults(fn=_cmd_diff)
     ap = sub.add_parser("apply", help="apply exactly the reviewed change set DIGEST to the workspace")
     ws_arg(ap)
-    ap.add_argument("digest", help="the change set digest printed by `shellguard diff` (at least 12 characters)")
+    ap.add_argument("digest", help="the change set digest printed by `allium diff` (at least 12 characters)")
     ap.set_defaults(fn=_cmd_apply)
     dc = sub.add_parser("discard", help="drop the staged changes and close the session")
     ws_arg(dc)
@@ -252,11 +252,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return a.fn(a)
     except SandboxUnavailable as e:
-        print(f"shellguard: sandbox unavailable: {e}", file=sys.stderr)
-        print("shellguard: refusing to run anything unsandboxed.", file=sys.stderr)
+        print(f"allium: sandbox unavailable: {e}", file=sys.stderr)
+        print("allium: refusing to run anything unsandboxed.", file=sys.stderr)
         return 3
-    except ShellGuardError as e:
-        print(f"shellguard: {e}", file=sys.stderr)
+    except AlliumError as e:
+        print(f"allium: {e}", file=sys.stderr)
         return 3
 
 

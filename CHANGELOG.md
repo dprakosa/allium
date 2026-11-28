@@ -6,27 +6,30 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-ShellGuard is being redesigned as a policy-enforced shell runtime for agents working on the user's
+Allium is being redesigned as a policy-enforced shell runtime for agents working on the user's
 own workspace; see `docs/design.md`. The v0.1 study is preserved at the tag `v0.1-study`.
+
+**Renamed:** the project formerly called ShellGuard is now **Allium** (package `allium`, command `allium`,
+state under `$XDG_STATE_HOME/allium`, config at `~/.config/allium/config.toml`). Released history keeps its name.
 
 ### Added
 
 - **Staged workspace sandbox** for ordinary Git repositories:
-  - `shellguard exec -- COMMAND` runs a command in a kernel-enforced sandbox over a staged copy of the workspace.
+  - `allium exec -- COMMAND` runs a command in a kernel-enforced sandbox over a staged copy of the workspace.
     The host view is an allowlist (curated `/etc`, empty `$HOME`, no network, no host processes), the environment is
     constructed from scratch, and every change stays staged across commands.
-  - `shellguard diff` renders the staged change set and prints its digest; `shellguard apply DIGEST` materialises
+  - `allium diff` renders the staged change set and prints its digest; `allium apply DIGEST` materialises
     exactly that change set (checked against the real tree, no symlink following, journalled, rolled back on error);
-    `shellguard discard` drops it.
-  - `shellguard log [--verify]` shows a session's hash-chained journal and re-hashes every stored change set.
-  - `shellguard doctor [--fix]` checks the prerequisites end to end and suggests toolchain shares from `PATH`.
-  - Toolchain shares, extra `PATH` entries, variables and limits come from `~/.config/shellguard/config.toml` or flags.
+    `allium discard` drops it.
+  - `allium log [--verify]` shows a session's hash-chained journal and re-hashes every stored change set.
+  - `allium doctor [--fix]` checks the prerequisites end to end and suggests toolchain shares from `PATH`.
+  - Toolchain shares, extra `PATH` entries, variables and limits come from `~/.config/allium/config.toml` or flags.
 - New dependencies: `dulwich` and `pathspec` (Git scope read as data, never by running git), `hypothesis` (tests).
 
 ### Fixed
 
 - Helper processes (`systemctl` in particular) inherited the operator's environment; every helper now starts with a
-  constructed environment through `shellguard.hostcmd` (P1a finding F-1).
+  constructed environment through `allium.hostcmd` (P1a finding F-1).
 - The sandbox's init script used an fd redirect that dash rejects for fd numbers of 10 or more (P1a finding F-2).
 - Realistic workloads were OOM-killed by v0.1's fixed 256 MiB per-command memory ceiling (finding F-3). The staged
   sandbox's budget defaults to half of physical RAM per session, is configurable (`[limits] memory`, `--memory`),
@@ -35,19 +38,19 @@ own workspace; see `docs/design.md`. The v0.1 study is preserved at the tag `v0.
 ### Removed
 
 - The v0.1 nginx troubleshooting stack, which the staged workspace sandbox replaces: the broker process and its
-  service operations, the scenarios and their Alpine image (`shellguard setup`), the bashlex policy check, the
+  service operations, the scenarios and their Alpine image (`allium setup`), the bashlex policy check, the
   strace denial tracer, independent nginx verification, the v0.1 agent, supervisor and served-session commands
   (`investigate`, `serve`, `ask`, `approve`, `deny`, `interrupt`, `resume`, `requests`, `result`, `events`,
   `status`, `supervise`, `keys`, `cleanup`), and their tests. The agent loop, capability grants and remote
   participants are rebuilt on the new core in the next phases. Everything remains at the tag `v0.1-study`.
 - `SANDBOX.md` (the v0.1 controls; the current model is in `docs/design.md`), the v0.1 demo recording and the P1a
   spike code (preserved at `6e923ed`). `OIP-NOTES.md` moved to `docs/oip.md`, trimmed to what still applies.
-- `shellguard sandbox-exec` (replaced by `shellguard exec`).
-- The explained-denials experiment: `shellguard experiment`, `shellguard/experiment/`, the A/B
+- `allium sandbox-exec` (replaced by `allium exec`).
+- The explained-denials experiment: `allium experiment`, `allium/experiment/`, the A/B
   `--condition` switch, `--restrict-status`, the published `results/` (summarised in
   `docs/research/v0.1-explained-denials.md`), and the SciPy dependency.
-- The canned keyless agent (`--scripted`, `shellguard/agent/scripts.py`) and `make demo`.
-- The OIP frame classifier (`shellguard oip map`, `shellguard/oip/`). JSON output from the
+- The canned keyless agent (`--scripted`, `allium/agent/scripts.py`) and `make demo`.
+- The OIP frame classifier (`allium oip map`, `allium/oip/`). JSON output from the
   served-session commands now labels results with `kind` instead of `oip_op`.
 
 ## [0.1.0] - 2026-11-27

@@ -5,7 +5,7 @@ and a child cannot leave its cgroup without write access to cgroupfs (which
 is not mounted inside the sandbox). So memory/pids/CPU ceilings follow the
 whole process tree, including grandchildren and daemonised processes.
 
-Every sandbox gets a slice ``shellguard-<run>.slice`` carrying the session's aggregate limits; its init and each
+Every sandbox gets a slice ``allium-<run>.slice`` carrying the session's aggregate limits; its init and each
 command are scopes inside it. Stopping the slice kills everything the sandbox ever started.
 """
 

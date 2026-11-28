@@ -20,7 +20,7 @@ import pwd
 import stat
 from pathlib import Path
 
-from ..errors import ShellGuardError
+from ..errors import AlliumError
 
 ETC_ALLOW = (
     "ssl/certs", "ssl/openssl.cnf", "ca-certificates", "ca-certificates.conf",
@@ -33,7 +33,7 @@ BASE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 SCAN_LIMIT = 200_000
 
 
-class Refused(ShellGuardError):
+class Refused(AlliumError):
     pass
 
 
@@ -44,8 +44,8 @@ def home() -> Path:
 def secret_dirs() -> list[Path]:
     h = home()
     return [h / d for d in (".ssh", ".aws", ".gnupg", ".co", ".config/gh", ".config/gcloud", ".docker", ".kube",
-                            ".netrc", ".password-store", ".local/share/keyrings", ".config/shellguard",
-                            ".local/state/shellguard")]
+                            ".netrc", ".password-store", ".local/share/keyrings", ".config/allium",
+                            ".local/state/allium")]
 
 
 def canonical_ro(path: str | Path) -> tuple[Path, Path]:

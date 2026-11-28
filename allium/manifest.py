@@ -15,10 +15,10 @@ import stat
 from collections.abc import Callable
 from pathlib import Path
 
-from .errors import ShellGuardError
+from .errors import AlliumError
 
 
-class CaptureError(ShellGuardError):
+class CaptureError(AlliumError):
     def __init__(self, path: str, err: OSError):
         super().__init__(f"cannot read {path}: {err.strerror}; fix its permissions inside the sandbox "
                          "(e.g. chmod u+rX) and try again")

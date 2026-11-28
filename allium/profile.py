@@ -2,7 +2,7 @@
 
 Only the operator decides these (the agent cannot), and nothing in the workspace can change them:
 
-    # ~/.config/shellguard/config.toml
+    # ~/.config/allium/config.toml
     [sandbox]
     ro = ["~/.local/share/uv/python", "~/.cargo", "~/.rustup"]   # read-only shares (toolchains)
     path = ["~/.cargo/bin", "/usr/local/go/bin"]                  # prepended to PATH inside the sandbox
@@ -23,7 +23,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from . import config
-from .errors import ShellGuardError
+from .errors import AlliumError
 
 
 @dataclass(frozen=True)
@@ -62,12 +62,12 @@ def load(*, ro: list[str] = (), path: list[str] = (), env: list[str] = (), timeo
         try:
             data = tomllib.loads(cfg.read_text())
         except tomllib.TOMLDecodeError as e:
-            raise ShellGuardError(f"{cfg}: {e}") from None
+            raise AlliumError(f"{cfg}: {e}") from None
     sb, lim = data.get("sandbox", {}), data.get("limits", {})
     envs = {str(k): str(v) for k, v in sb.get("env", {}).items()}
     for kv in env:
         if "=" not in kv:
-            raise ShellGuardError(f"--env expects NAME=VALUE, got {kv!r}")
+            raise AlliumError(f"--env expects NAME=VALUE, got {kv!r}")
         k, v = kv.split("=", 1)
         envs[k] = v
     prof = Profile(

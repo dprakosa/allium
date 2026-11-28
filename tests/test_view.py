@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from shellguard.profile import load
-from shellguard.sandbox.view import Refused, canonical_ro, home, sandbox_env
+from allium.profile import load
+from allium.sandbox.view import Refused, canonical_ro, home, sandbox_env
 
 
 @pytest.mark.parametrize("path", ["/", "~", "/home"])
@@ -76,21 +76,21 @@ def test_profile_layers_config_then_flags(tmp_path):
 @pytest.mark.parametrize("spec,expected", [("6G", 6 * 1024**3), ("512M", 512 * 1024**2), ("1073741824", 1024**3),
                                            ("2gb", 2 * 1024**3)])
 def test_memory_specs(spec, expected):
-    from shellguard.config import memory_bytes
+    from allium.config import memory_bytes
     assert memory_bytes(spec) == expected
 
 
 def test_memory_default_scales_with_the_machine():
-    from shellguard.config import mem_total, memory_bytes
+    from allium.config import mem_total, memory_bytes
     assert abs(memory_bytes("50%") - mem_total() // 2) < 8192
     assert load(config_path=Path("/nonexistent")).memory == "50%"
 
 
 @pytest.mark.parametrize("bad", ["0%", "150%", "10M", "lots", ""])
 def test_bad_memory_specs_are_refused(bad):
-    from shellguard.config import memory_bytes
-    from shellguard.errors import ShellGuardError
-    with pytest.raises(ShellGuardError):
+    from allium.config import memory_bytes
+    from allium.errors import AlliumError
+    with pytest.raises(AlliumError):
         memory_bytes(bad)
 
 

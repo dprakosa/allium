@@ -4,7 +4,7 @@ dropped; out-of-scope paths untouched). Otherwise the capture fails closed with 
 
 The oracle is computed *inside* the sandbox by separate code, independent of the controller's manifest and capture.
 Promoted from P1a (spikes/test_s2_staging.py, path B), now through the production StagedSandbox, manifest and bundle.
-Longer runs: SG_EXAMPLES=1000.
+Longer runs: ALLIUM_EXAMPLES=1000.
 """
 
 from __future__ import annotations
@@ -18,17 +18,17 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from shellguard import bundle
-from shellguard.manifest import CaptureError, manifest
-from shellguard.profile import Profile
-from shellguard.sandbox.staged import StagedSandbox
-from shellguard.session import force_rmtree
-from shellguard.workspace import GitWorkspace
+from allium import bundle
+from allium.manifest import CaptureError, manifest
+from allium.profile import Profile
+from allium.sandbox.staged import StagedSandbox
+from allium.session import force_rmtree
+from allium.workspace import GitWorkspace
 
 from .conftest import git
 
 pytestmark = pytest.mark.sandbox
-EXAMPLES = int(os.environ.get("SG_EXAMPLES", "25"))
+EXAMPLES = int(os.environ.get("ALLIUM_EXAMPLES", "25"))
 
 ORACLE = r'''
 import os, json, hashlib, stat

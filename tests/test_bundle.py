@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from shellguard import bundle
-from shellguard.manifest import CaptureError, manifest
+from allium import bundle
+from allium.manifest import CaptureError, manifest
 
 EVERYTHING = {"in_scope": lambda p: True, "prune": lambda p: False}
 

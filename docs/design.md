@@ -1,21 +1,21 @@
-# ShellGuard design (v0.2 target)
+# Allium design (v0.2 target)
 
 **Status:** agreed direction. P0 (research code out), P1a (security spikes,
-[`docs/spikes/p1a-report.md`](spikes/p1a-report.md)) and P1b (the sandbox core: `shellguard exec | diff | apply |
+[`docs/spikes/p1a-report.md`](spikes/p1a-report.md)) and P1b (the sandbox core: `allium exec | diff | apply |
 discard | log | doctor` on ordinary Git workspaces) are done. The v0.1 nginx stack has been removed (it remains at
 the tag `v0.1-study`). **Next: P2**, the agent loop and capability grants.
 
 **The story every phase serves:** let an autonomous agent do useful shell work without implicitly giving it all of
 the operator's authority. ConnectOnion runs the agent loop, provides agent identity and carries remote participants'
-requests, approvals, interrupts and resumes. ShellGuard enforces the sandbox, isolates credentials and host state,
+requests, approvals, interrupts and resumes. Allium enforces the sandbox, isolates credentials and host state,
 controls network escalation, keeps changes staged until explicitly applied, enforces local grants whatever an agent
 claims, and records requests, decisions and persistent changes in an integrity-linked journal. *Identity answers who
-a participant is; ShellGuard's local policy answers what that participant is authorised to cause.* Code that does
+a participant is; Allium's local policy answers what that participant is authorised to cause.* Code that does
 not directly support this is deferred.
 
-ShellGuard is a policy-enforced shell runtime for autonomous agents:
+Allium is a policy-enforced shell runtime for autonomous agents:
 - An agent works autonomously inside a kernel-enforced sandbox on your workspace.
-- ShellGuard controls what it can read, what it can reach, and which effects leave the sandbox.
+- Allium controls what it can read, what it can reach, and which effects leave the sandbox.
 - People or supervising agents grant narrowly scoped authority, interrupt and resume execution, and inspect an
   integrity-verifiable history.
 
@@ -29,7 +29,7 @@ dependency") and walk away. Today they choose between two bad options:
 - give the agent their uid, which includes SSH keys, cloud credentials, tokens in the environment, the Docker
   socket, other repositories and the open network.
 
-ShellGuard's answer has three parts:
+Allium's answer has three parts:
 - **Autonomy inside a boundary.** The agent has a real shell inside a kernel-enforced boundary that you define.
 - **Escalation needs authority.** Anything beyond the boundary needs someone you have authorised: you, or a
   supervising agent with a narrow grant. This covers new network destinations and changes to your actual files.
@@ -40,7 +40,7 @@ ShellGuard's answer has three parts:
 
 ```bash
 cd my-project
-shellguard run "Find out why the tests are failing and fix them."
+allium run "Find out why the tests are failing and fix them."
 ```
 
 1. A session sandbox starts on the current directory. There is no setup step, no image and no scenario.
@@ -48,7 +48,7 @@ shellguard run "Find out why the tests are failing and fix them."
 3. Its `pip install -r requirements-dev.txt` is refused by the proxy, with an explanation. The agent asks for
    that execution to receive `net:pypi.org` and `net:files.pythonhosted.org`. You get one prompt, and you approve
    it for this execution only or for the rest of the session.
-4. At the end, ShellGuard shows the staged change set:
+4. At the end, Allium shows the staged change set:
 
    ```
    3 files changed (+12 −4)  [a]pply  [d]iff  [k]eep staged  [x] discard
@@ -57,10 +57,10 @@ shellguard run "Find out why the tests are failing and fix them."
 5. The output contains the agent's report, the change summary, the session id and the audit head hash.
 
 **Unattended variant:**
-- `shellguard serve` hosts the session on ConnectOnion.
+- `allium serve` hosts the session on ConnectOnion.
 - A supervising agent submits the task and handles the network requests. Its grant covers package registries, but
   not `apply`.
-- The run ends with the changes staged. Later, you run `shellguard diff` and then `shellguard apply`.
+- The run ends with the changes staged. Later, you run `allium diff` and then `allium apply`.
 
 ---
 
@@ -80,18 +80,18 @@ The agent loop runs inside the controller process, but untrusted input drives it
 
 ### 3.2 Principles
 
-1. **Sandbox-readable means model-readable.** Command output goes to the model provider unfiltered, and ShellGuard
+1. **Sandbox-readable means model-readable.** Command output goes to the model provider unfiltered, and Allium
    does no redaction. A read-only mount protects integrity, not confidentiality. Every path, variable or socket
    exposed to the sandbox is a confidentiality decision.
 2. **Identity is not authority.** An authenticated participant can do only what a local grant allows.
 3. **The agent cannot weaken the controls.**
    - Grants come only from user config and the launching human's flags.
-   - ShellGuard's state, keys and audit log are never mounted into the sandbox.
+   - Allium's state, keys and audit log are never mounted into the sandbox.
    - The agent's tools cannot change policy.
    - Repo-local configuration never grants authority (§7).
 4. **Approvals mean something.** Requests exist only for capability escalation or persistent effects, never for
    work the agent already has authority to do.
-5. **The kernel boundary is the security control.** ShellGuard does not classify bash command strings for
+5. **The kernel boundary is the security control.** Allium does not classify bash command strings for
    security.
 
 ### 3.3 Sandbox controls
@@ -114,7 +114,7 @@ Python, fnm/nvm node, rustup) or on extra `PATH` entries (`/usr/local/go/bin`). 
 (`[sandbox] ro = [...]`, `path = [...]`), not per run. `doctor` suggests entries by comparing the user's `PATH` with
 the sandbox view.
 
-**Secrets inside the workspace.** At session start, ShellGuard detects likely secret files (`.env*`, `*.pem`,
+**Secrets inside the workspace.** At session start, Allium detects likely secret files (`.env*`, `*.pem`,
 `id_*`, `credentials.json`, `*.tfstate`) and names them in a warning.
 - `--hide PATH` binds an empty, read-only file or directory over a path inside the overlay. A hidden path is also
   excluded from the change set. S1 confirmed that this is reliable and that nothing written there reaches the upper
@@ -123,11 +123,11 @@ the sandbox view.
 - The repository history (`.git`) is readable inside the sandbox, and it can contain secrets. This is documented.
 
 **Shared paths (`--ro`).** A shared path can expose more than the contents of regular files.
-- **Canonicalisation.** ShellGuard resolves the requested path with `realpath` at launch, mounts the resolved
+- **Canonicalisation.** Allium resolves the requested path with `realpath` at launch, mounts the resolved
   target, and shows both forms to the human. It refuses a resolved path that is any of these:
   - `/`;
   - `$HOME`;
-  - a parent of `$HOME`, of a known secret directory or of ShellGuard's state;
+  - a parent of `$HOME`, of a known secret directory or of Allium's state;
   - a path inside a known secret directory.
 - **Symlinks inside the tree.** These are resolved in the sandbox's own mount namespace, so they can only reach
   what is already mounted. A symlink to `~/.ssh` resolves to nothing.
@@ -136,7 +136,7 @@ the sandbox view.
     kernel's read-only check covers only regular files, directories and symlinks.
   - Pathname sockets are not scoped by the network namespace either. A shared directory that contains a live
     socket (a gpg-agent socket, a daemon's control socket) therefore hands the agent that service.
-  - v1 behaviour: ShellGuard scans each `--ro` tree at launch with a size bound. It **refuses** if the scan finds
+  - v1 behaviour: Allium scans each `--ro` tree at launch with a size bound. It **refuses** if the scan finds
     sockets, FIFOs or device nodes, and lists them. It also refuses if the tree is too large to scan.
   - The residual risk is documented: sockets created inside the tree after launch are reachable. S1 confirmed that
     Landlock (ABI 8) has no right restricting connects to pathname Unix sockets, so this residual stays.
@@ -144,11 +144,11 @@ the sandbox view.
     socket through the overlay fails, and that a write to a lower-layer FIFO does not reach the host reader. (A plain
     bind would expose both.)
 - **Device nodes.** The binds are `nodev` and `nosuid` (verified in S1).
-- **Wording.** The `--ro` capability is described accurately: *"read-only access to file contents under PATH; ShellGuard
+- **Wording.** The `--ro` capability is described accurately: *"read-only access to file contents under PATH; Allium
   refuses PATH if it contains sockets, FIFOs or devices at launch."*
 
 **Environment isolation (a first-class control).** The sandbox **never inherits** the controller's environment.
-Each command starts from an environment ShellGuard constructs:
+Each command starts from an environment Allium constructs:
 
 | Variable | Value |
 |---|---|
@@ -213,7 +213,7 @@ helpers inherited the controller's environment, so an `LD_PRELOAD` reached them;
 abstract-namespace Unix sockets. The only way out is the controller's proxy (§5).
 
 **Denial reporting.** Kernel denials show up as ordinary errors in the command's output ("Read-only file system").
-ShellGuard explains the refusals it makes itself: proxy refusals, authorisation refusals, and OOM or task-limit
+Allium explains the refusals it makes itself: proxy refusals, authorisation refusals, and OOM or task-limit
 kills read from cgroup counters. **There is no per-command strace.** It existed to measure the v0.1 study, it is
 costly on real builds, and it breaks programs that use ptrace.
 
@@ -269,7 +269,7 @@ granted. **The request grants capability set C to one execution. The command tex
 See §6.
 - The approval is bound to `sha256(canonical bundle manifest)`. The manifest names every blob by its hash, so the
   digest covers the content.
-- At apply time, ShellGuard verifies that digest and the original hashes, then materialises exactly the approved
+- At apply time, Allium verifies that digest and the original hashes, then materialises exactly the approved
   final state.
 - **The bytes applied are exactly the bytes approved.**
 
@@ -280,7 +280,7 @@ See §6.
 - **Served sessions.**
   - Participants authenticate with **their own** ConnectOnion address keys: signed frames, with
     `trust="strict"` and a whitelist.
-  - ShellGuard stores only addresses and grants, in `~/.config/shellguard/config.toml`:
+  - Allium stores only addresses and grants, in `~/.config/allium/config.toml`:
 
     ```toml
     [participants.reviewer]
@@ -290,7 +290,7 @@ See §6.
     max_ttl = "30m"
     ```
 
-  - ShellGuard's host key lives in XDG data. ShellGuard no longer mints operator or supervisor keys.
+  - Allium's host key lives in XDG data. Allium no longer mints operator or supervisor keys.
 - **Session owner.** In ConnectOnion only the session owner answers requests and interrupts. A request outside the
   owner's grant is refused by the controller and reported to the agent, which carries on without it. Changes
   outside the owner's `apply` grant stay staged for the local human.
@@ -325,10 +325,10 @@ Tools that ignore the proxy variables get no network: they fail closed.
 |---|---|
 | Grant form | **Hostnames only.** An IP literal is refused, public or private: in a grant, in a CONNECT authority, in an absolute URL. Decimal, octal, hex, IPv4-mapped IPv6 and bracketed forms are all recognised as IP literals and refused. |
 | DNS | The sandbox has no resolver; the proxy resolves in the controller. It **connects to the exact address it checked**: no second resolution, no rebinding window. |
-| Internal destinations | Loopback, RFC 1918, link-local (including 169.254.169.254 metadata), ULA, CGNAT, multicast, unspecified and similar ranges are **refused after resolution, with no override in v1**. This also stops the sandbox from reaching `shellguard serve`'s port or any other host service through the proxy. Host or internal network access is a separate, high-risk capability for later. |
+| Internal destinations | Loopback, RFC 1918, link-local (including 169.254.169.254 metadata), ULA, CGNAT, multicast, unspecified and similar ranges are **refused after resolution, with no override in v1**. This also stops the sandbox from reaching `allium serve`'s port or any other host service through the proxy. Host or internal network access is a separate, high-risk capability for later. |
 | CONNECT | Allowed only to a granted host and port. `net:HOST` means port 443 for CONNECT and port 80 for plain HTTP; any other port must be explicit (`net:HOST:8443`). There is no TLS interception. |
 | Explanations the agent sees | The refusal reason is in the 403 status line (pip prints it). Some clients do not show it: curl prints only `CONNECT tunnel failed, response 403`. So the controller **appends the proxy refusals recorded during an execution to that command's tool result.** |
-| SNI | **Defence in depth only.** If a ClientHello carries an SNI that differs from the CONNECT host, ShellGuard closes the tunnel. A missing SNI, or ECH, is not treated as evidence either way. The documented guarantee is the TCP destination: a public address of a granted hostname, on a granted port. |
+| SNI | **Defence in depth only.** If a ClientHello carries an SNI that differs from the CONNECT host, Allium closes the tunnel. A missing SNI, or ECH, is not treated as evidence either way. The documented guarantee is the TCP destination: a public address of a granted hostname, on a granted port. |
 | Residual: fronting | The request inside TLS is not visible. On a CDN whose addresses are shared, a client can reach another tenant with a `Host` header. The claim says this exactly: *the proxy restricts which hostname's public addresses and ports are reachable, not the HTTP request inside TLS.* |
 | Plain HTTP | Absolute-form requests only. The `Host` header must match the URL authority. On keep-alive connections, every request's authority is checked. URL userinfo is rejected, and `Proxy-Authorization` is stripped. |
 | Redirects | The proxy never follows redirects. The client follows them, and each new request or CONNECT is checked on its own. The refusal names the host that was denied, so the agent can request it (e.g. `pypi.org` → `files.pythonhosted.org`). |
@@ -345,7 +345,7 @@ Tools that ignore the proxy variables get no network: they fail closed.
 
 The workspace is mounted at its real absolute path as an overlay:
 - the real directory is the read-only lower layer;
-- writes go to a per-session upper directory under ShellGuard's state.
+- writes go to a per-session upper directory under Allium's state.
 
 The agent can do anything to its copy. The real files change only through `apply`.
 
@@ -355,7 +355,7 @@ Git-style diffs remain the **human review representation**. The **approval binds
 
 ```json
 {
-  "v": "shellguard-changes/1",
+  "v": "allium-changes/1",
   "workspace": "/abs/path",
   "base": {"captured_at": "…", "git_head": "<commit or null>"},
   "ops": [
@@ -389,11 +389,11 @@ Git-style diffs remain the **human review representation**. The **approval binds
   all content.
 
 **Capture** (D5, D7 in the spike report).
-- The session's scopes are frozen with the cgroup v2 freezer. ShellGuard then reads the merged view through
+- The session's scopes are frozen with the cgroup v2 freezer. Allium then reads the merged view through
   `/proc/<sandbox-pid>/root/<workspace>` and copies the final bytes into the bundle before thawing. No background
   process can write mid-snapshot. S2 verified both the freezer and this read path.
 - **Changes are found by diffing two raw-byte manifests:** the base manifest (session start) and the frozen merged
-  view. The overlay is a black box; ShellGuard does not interpret its upper layer.
+  view. The overlay is a black box; Allium does not interpret its upper layer.
 - **"Before" states come from the session-start manifest**, never from a re-read. If the real file no longer matches
   at capture, capture raises a conflict instead of adopting the user's edit as "before".
 - **Capture fails closed on unreadable entries.** An agent can make its staged directories untraversable. Silently
@@ -403,15 +403,15 @@ Git-style diffs remain the **human review representation**. The **approval binds
   while `dir/` holds an ignored file, building the bundle raises a scope conflict before anyone is asked to approve.
 - Hashes are computed over **the stored copies**, never over a second read.
 - **Concurrent edits to the real workspace during a session are unsupported.** The overlayfs documentation calls
-  them undefined behaviour. ShellGuard detects them through hashes at capture and at apply, and the docs say so.
+  them undefined behaviour. Allium detects them through hashes at capture and at apply, and the docs say so.
 - Snapshots are made from **raw bytes**. No git filter, textconv, hook, fsmonitor, end-of-line conversion or
   working-tree encoding is ever applied (§6.4).
 
 **Review.**
-- The diff is rendered by ShellGuard from the bundle's blobs (`difflib`). Binary files are shown as type, size and
+- The diff is rendered by Allium from the bundle's blobs (`difflib`). Binary files are shown as type, size and
   hash. No git subprocess is involved.
 - The review flags any path that can run code on the host later: `.envrc`, `.vscode/`, `.github/workflows/`,
-  `.shellguard.toml`, files that gain `+x`, and symlinks whose target leaves the workspace.
+  `.allium.toml`, files that gain `+x`, and symlinks whose target leaves the workspace.
 
 ### 6.3 Apply semantics and failure behaviour
 
@@ -427,7 +427,7 @@ Git-style diffs remain the **human review representation**. The **approval binds
    - fsync;
    - rename into place (atomic per file).
 
-   On error, roll back from the backups. After a crash, `shellguard apply --recover` rolls forward or back from the
+   On error, roll back from the backups. After a crash, `allium apply --recover` rolls forward or back from the
    journal. **Apply is atomic per file and recoverable per bundle**, not atomic across files.
 5. Re-hash every written path, confirm it equals `after`, and record the result.
 6. **Residual risk:** a concurrent edit by you between the check and the write. The window is small and
@@ -455,7 +455,7 @@ Both paths produce the same bundle and use the same apply. They differ in **how 
 
 **Path A: generic directories.**
 - Affected paths come from overlay upper-directory semantics: copied-up files, whiteouts, opaque directories and
-  redirects, interpreted by ShellGuard.
+  redirects, interpreted by Allium.
 - Scope is everything except user-specified excludes.
 - The hard parts:
   - overlay internals in a user namespace (`userxattr`, how whiteouts are represented, the EXDEV fallback for
@@ -463,7 +463,7 @@ Both paths produce the same bundle and use the same apply. They differ in **how 
   - deciding what counts as a change in directories with no ignore information (a new `node_modules`).
 
 **Path B: Git workspaces only (the fallback).**
-- **The overlay is a black box.** ShellGuard never interprets the upper directory. It compares a manifest of the
+- **The overlay is a black box.** Allium never interprets the upper directory. It compares a manifest of the
   frozen merged view (path, type, mode, sha256, symlink target) with a base manifest of the real tree, captured at
   session start from raw bytes.
 - **Scope follows git semantics without running git:**
@@ -488,7 +488,7 @@ Both paths produce the same bundle and use the same apply. They differ in **how 
   - split index;
   - `extensions.worktreeConfig`;
   - object formats or index versions `dulwich` cannot read;
-  - a workspace that is a subdirectory of a repository (ShellGuard suggests the top level; it detects this by
+  - a workspace that is a subdirectory of a repository (Allium suggests the top level; it detects this by
     walking up for `.git`, without running git).
 - Non-git directories are refused. A shadow repository for arbitrary directories is a later extension.
 
@@ -498,7 +498,7 @@ Both paths produce the same bundle and use the same apply. They differ in **how 
   with concurrent edits to the real tree, and ignored-heavy trees. Property-based tests (`hypothesis`) generate
   random operation sequences and compare the applied tree with the expected tree.
 - **Comprehensibility.** The rules fit on one page. Correctness must not depend on overlay mount options or
-  kernel behaviour that ShellGuard cannot verify at runtime.
+  kernel behaviour that Allium cannot verify at runtime.
 - **Testability.** Every rule is exercised by tests that run without an LLM.
 - **Failure behaviour.** Every failure ends with either no change to the real tree or a recoverable journal. A
   missing kernel or bwrap feature produces a clear refusal, never a silently wrong apply.
@@ -513,7 +513,7 @@ Both paths produce the same bundle and use the same apply. They differ in **how 
 
 `defaults → user config → flags → (later: accepted project requests) → project reductions applied last`
 
-**Project configuration** (a repo-local `.shellguard.toml`) is **compatible with the model but not built in v1.**
+**Project configuration** (a repo-local `.allium.toml`) is **compatible with the model but not built in v1.**
 The rules, so that the architecture does not rule it out:
 - **It is read and frozen before the sandbox starts.** The controller reads it from the real (lower) workspace and
   records its digest in `session.start`. Writes the agent makes during the session land in the overlay and do not
@@ -530,11 +530,11 @@ The rules, so that the architecture does not rule it out:
 
 | Path | Holds |
 |---|---|
-| `~/.config/shellguard/config.toml` | participants, grants, defaults |
-| `$XDG_STATE_HOME/shellguard/` | sessions, upper directories, bundles, audit logs |
-| `$XDG_DATA_HOME/shellguard/host/` | the ConnectOnion host key |
+| `~/.config/allium/config.toml` | participants, grants, defaults |
+| `$XDG_STATE_HOME/allium/` | sessions, upper directories, bundles, audit logs |
+| `$XDG_DATA_HOME/allium/host/` | the ConnectOnion host key |
 
-ShellGuard refuses a workspace that is `/` or `$HOME`, that contains ShellGuard's state, or that is a parent of a
+Allium refuses a workspace that is `/` or `$HOME`, that contains Allium's state, or that is a parent of a
 known secret directory.
 
 ---
@@ -558,7 +558,7 @@ pushes), and only under a different uid.
 
 ## 9. Supervision and OIP
 
-ShellGuard's supervision interface follows the OIP-0001 interaction model, carried over ConnectOnion's oip/0.1.
+Allium's supervision interface follows the OIP-0001 interaction model, carried over ConnectOnion's oip/0.1.
 
 | Interaction | ConnectOnion mechanism |
 |---|---|
@@ -570,7 +570,7 @@ ShellGuard's supervision interface follows the OIP-0001 interaction model, carri
 | result | `OUTPUT` carrying the change summary, bundle digest and audit head |
 
 - No claim of full OIP-0001 compliance. The wire format, transport and security profile are ConnectOnion's.
-- OIP identity establishes *who* is participating. ShellGuard's local grants establish *what* that identity may do.
+- OIP identity establishes *who* is participating. Allium's local grants establish *what* that identity may do.
 - A purely local `run` uses no ConnectOnion networking. The `Agent` loop is still ConnectOnion's, and
   `host()`/`connect()` carry everything once a second participant exists.
 - The bundled supervisor becomes **an example** (`examples/supervisor.py`), not a command. Any whitelisted,
@@ -581,14 +581,14 @@ ShellGuard's supervision interface follows the OIP-0001 interaction model, carri
 ## 10. CLI
 
 ```text
-shellguard run [TASK] [-C DIR] [--model M] [--net HOST]... [--ro PATH]... [--env K=V]... [--root DIR] [--json]
-shellguard exec [-C DIR] [--net HOST]... [--ro PATH]... [--env K=V]... [--root DIR] -- CMD...
-shellguard diff [SESSION]  |  apply [SESSION] [--recover]  |  discard [SESSION]
-shellguard log [SESSION] [--verify] [--json]       no SESSION: list this workspace's sessions
-shellguard serve [-C DIR] [--port N] [--relay]     host this workspace's session for ConnectOnion participants
-shellguard connect [TASK] [--to ADDR | --port N]   interactive participant: submit, approve, Ctrl-C = interrupt,
+allium run [TASK] [-C DIR] [--model M] [--net HOST]... [--ro PATH]... [--env K=V]... [--root DIR] [--json]
+allium exec [-C DIR] [--net HOST]... [--ro PATH]... [--env K=V]... [--root DIR] -- CMD...
+allium diff [SESSION]  |  apply [SESSION] [--recover]  |  discard [SESSION]
+allium log [SESSION] [--verify] [--json]       no SESSION: list this workspace's sessions
+allium serve [-C DIR] [--port N] [--relay]     host this workspace's session for ConnectOnion participants
+allium connect [TASK] [--to ADDR | --port N]   interactive participant: submit, approve, Ctrl-C = interrupt,
                                                    a follow-up message = resume
-shellguard doctor [--fix]                          prerequisites; --fix cleans up crashed sessions
+allium doctor [--fix]                          prerequisites; --fix cleans up crashed sessions
 ```
 
 - A non-interactive `run` denies requests outside the pre-grants, leaves changes staged, and signals that with a
@@ -610,7 +610,7 @@ rather than restoring the old code.
 ## 12. Demos, tests, evaluation; where nginx fits
 
 ```text
-shellguard/            product only; `grep -ri nginx shellguard/` must return nothing
+allium/            product only; `grep -ri nginx allium/` must return nothing
 tests/                 unit, sandbox integration, end to end via tests/fixtures/scripted_llm.py
 examples/supervisor.py reference ConnectOnion supervisor (a participant, not a CLI feature)
 demos/python-tests/    the primary demo: a real bug (no approval needed) plus an uninstalled dev dependency (needs net:)
@@ -633,7 +633,7 @@ docs/                  design.md, sandbox.md (threat model), oip.md, research/
 ## 13. Differentiation
 
 Existing coding agents already provide substantial filesystem sandboxing, network restrictions, approval flows
-and audit or telemetry. ShellGuard claims none of those primitives as its own. Its proposed distinction is the
+and audit or telemetry. Allium claims none of those primitives as its own. Its proposed distinction is the
 **combination** of:
 
 1. **Staged persistent effects.** The agent works autonomously on a staged copy. Your files change only through an
@@ -641,7 +641,7 @@ and audit or telemetry. ShellGuard claims none of those primitives as its own. I
    targets.
 2. **Locally enforced, delegable authority for authenticated external participants.** A remote human or agent
    proves who it is with its ConnectOnion key. What it may grant (which destinations, which scope, whether it may
-   apply) is decided by local grants that ShellGuard enforces, whatever the participant claims.
+   apply) is decided by local grants that Allium enforces, whatever the participant claims.
 3. **An integrity-linked history.** One hash-chained journal ties together:
    - every capability request;
    - every decision, with the approver's identity and grant;

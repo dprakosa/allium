@@ -1,4 +1,4 @@
-"""The P1b completion criterion, end to end through the CLI: `shellguard exec` works on a normal Git repository,
+"""The P1b completion criterion, end to end through the CLI: `allium exec` works on a normal Git repository,
 leaves every change staged, `diff` shows an accurate diff, and `apply` (or `discard`) acts on exactly the reviewed
 change set."""
 
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from shellguard.manifest import manifest
+from allium.manifest import manifest
 
 from .conftest import git, make_repo
 
@@ -26,7 +26,7 @@ def sg(tmp_path, state, staged_ready):
     env = {**os.environ, "XDG_STATE_HOME": str(state.parent), "XDG_CONFIG_HOME": str(tmp_path / "config")}
 
     def run(ws: Path, *args: str, check: bool = False) -> subprocess.CompletedProcess:
-        r = subprocess.run([sys.executable, "-m", "shellguard.cli", *args[:1], "-C", str(ws), *args[1:]],
+        r = subprocess.run([sys.executable, "-m", "allium.cli", *args[:1], "-C", str(ws), *args[1:]],
                            capture_output=True, text=True, env=env, timeout=180)
         if check:
             assert r.returncode == 0, r.stdout + r.stderr

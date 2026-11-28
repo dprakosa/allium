@@ -1,4 +1,4 @@
-"""`shellguard doctor`: every prerequisite of the staged sandbox, checked explicitly.
+"""`allium doctor`: every prerequisite of the staged sandbox, checked explicitly.
 
 Each check returns {check, ok, detail, fix}. Callers refuse to run anything if
 any check fails; there is no degraded or unsandboxed mode.

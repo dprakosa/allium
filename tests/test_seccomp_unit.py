@@ -9,7 +9,7 @@ import struct
 
 import pytest
 
-from shellguard.sandbox import seccomp
+from allium.sandbox import seccomp
 
 
 def _under_filter(profile: str, probe) -> int:

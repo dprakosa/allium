@@ -1,16 +1,16 @@
-# ShellGuard, ConnectOnion and OIP-0001
+# Allium, ConnectOnion and OIP-0001
 
-ShellGuard's supervision interface follows the
+Allium's supervision interface follows the
 [OIP-0001](https://open-interaction-protocol.vercel.app/proposal) (Draft, 2026-09-01) interaction model: requests,
 responses, approvals, events, interruption, resumption and results. It is carried over ConnectOnion's own protocol,
-`oip/0.1`. ShellGuard does not claim full OIP-0001 compliance: the wire format, transport and security profile are
+`oip/0.1`. Allium does not claim full OIP-0001 compliance: the wire format, transport and security profile are
 ConnectOnion's.
 
 The division of labour:
 * **ConnectOnion** establishes *who* is participating: address keys, signed frames, `trust="strict"` with a
   whitelist, sessions, and the request/response, approval, interrupt and resume interaction.
-* **ShellGuard** decides *what that participant may cause*: local grants, enforced at the effect, whatever a
-  participant claims. Identity answers who; ShellGuard's local policy answers what they are authorised to cause.
+* **Allium** decides *what that participant may cause*: local grants, enforced at the effect, whatever a
+  participant claims. Identity answers who; Allium's local policy answers what they are authorised to cause.
 
 How this maps onto the design (P2 and P3 of [`docs/design.md`](design.md)) is in section 3. Sections 2, 4 and 5 are
 observations from integrating ConnectOnion 1.9.6 in ShellGuard v0.1 (preserved at the tag `v0.1-study`), where both
@@ -38,7 +38,7 @@ v0.1, preserved at the tag `v0.1-study`.)
 | respond | `APPROVAL_RESPONSE`/`ASK_USER_RESPONSE` with `request_id` | No approver signature of its own (see 5.4). The Python client drops `mode`/`feedback` (see 5.3). |
 | interrupt | `INTERRUPT` (`session.py:609-627`) | No acknowledgement; the turn ends as an ordinary `OUTPUT` ("Stopped by you."). |
 | resume | `CONNECT{session_id,last_msg_id}` → `position_after` (`ws_router/agent_io.py:172-189`); continuing work = another `INPUT` in the session | Replay only within the running turn, from memory. An unknown `last_msg_id` replays from 0 (`network/io/websocket.py:498-510`). |
-| output | `OUTPUT{result,duration_ms,session,chat_items}` | No slot for evidence. ShellGuard appends independent verification and the audit head hash to `result`. |
+| output | `OUTPUT{result,duration_ms,session,chat_items}` | No slot for evidence. Allium appends independent verification and the audit head hash to `result`. |
 | error | flat `ERROR{message,code?,…}`, mixed numeric and string codes | No `scope`. Many auth failures carry only a message prefix (`auth.py:9`). |
 
 **Other observations from the host code:**
@@ -61,12 +61,12 @@ change what clients can rely on: turn ids, seq, resume scope and the
 interrupt outcome. That argues for a new version string, which the proposal
 already prefers to silently redefining `0.1`.
 
-## 3. How ShellGuard uses the interaction model
+## 3. How Allium uses the interaction model
 
-| OIP-0001 | ConnectOnion | ShellGuard meaning |
+| OIP-0001 | ConnectOnion | Allium meaning |
 |---|---|---|
 | request | `approval_needed` | a capability request (e.g. outbound access to `pypi.org` for one execution), or a request to apply an exact change bundle (its digest and diff) |
-| respond | `APPROVAL_RESPONSE` with `scope: once\|session` | the participant's decision; ShellGuard then checks that participant's **local grant** before anything takes effect |
+| respond | `APPROVAL_RESPONSE` with `scope: once\|session` | the participant's decision; Allium then checks that participant's **local grant** before anything takes effect |
 | event | trace events | commands, refusals and decisions as they happen |
 | interrupt | `INTERRUPT` | stop the running command (its cgroup scope is killed) |
 | resume | a follow-up `INPUT` in the live session | continue in the same sandbox and staged workspace (no durable resume across restarts) |
@@ -78,7 +78,7 @@ already prefers to silently redefining `0.1`.
 |---|---|---|
 | CONNECT | signature valid; key on the whitelist (`trust="strict"`), otherwise refused | ConnectOnion |
 | INPUT / APPROVAL_RESPONSE | signed by the connection's key; an answer only from the session owner, only to the pending `request_id` | ConnectOnion |
-| the effect (a capability taking effect, a bundle being applied) | the approver's local grant covers that capability, with its scope and expiry; `apply` is bound to the exact bundle digest | ShellGuard, in the same process that enforces the effect |
+| the effect (a capability taking effect, a bundle being applied) | the approver's local grant covers that capability, with its scope and expiry; `apply` is bound to the exact bundle digest | Allium, in the same process that enforces the effect |
 
 v0.1 used a separate same-uid broker process and a host-signed attestation to carry approvals to it. That was not a
 real privilege boundary, so the redesign checks grants in the process that enforces the effect and records the
@@ -115,7 +115,7 @@ a `feedback` parameter to `respond_to_approval()`.
 ### 5.4 Approvals carry no approver signature of their own
 `APPROVAL_RESPONSE` is authenticated as a command from the session owner,
 but it carries no statement of its own that anyone else could verify later.
-ShellGuard's journal therefore records the identity the host authenticated,
+Allium's journal therefore records the identity the host authenticated,
 not a signature by the approver. (v0.1 worked around this with a host-signed
 attestation for a separate broker process; the redesign drops that, since the
 broker was not a real boundary.) An approver-signed response would let the
@@ -138,7 +138,7 @@ or attested by the host.
   **Suggestion:** make it opt-in for `host()`. It belongs to
   `co init`/`co skills index`, not to serving an agent.
 * **`tool_approval` couldn't be reused for argument-bound approvals.** It
-  gates a tool call and hands the tool nothing back. ShellGuard sends the
+  gates a tool call and hands the tool nothing back. Allium sends the
   same `approval_needed` shape itself, so every ConnectOnion client answers
   it unchanged. `shell_approval` is TTY-only (`tui.pick`) and never consults
   `agent.io`.
@@ -156,12 +156,12 @@ or attested by the host.
 | resume: "continue from a known session event" | two meanings: replay after reconnect, and continue paused work | name both; make an unknown event id an error, not a replay from 0 |
 | interrupt: "request that current work stop" | to know that it stopped, and to tell "stopped" from "completed" | an acknowledgement and a distinct stopped state |
 | error: "a structured failure and its scope" | denials that are *not* terminal (the agent hit a wall and carried on) | defined scopes, e.g. action / request / turn / session, with only `session` terminal |
-| output: "complete a task successfully" | whose judgement? the agent saying "done" is not evidence | output should carry evidence (ShellGuard appends independent verification and an audit anchor) |
+| output: "complete a task successfully" | whose judgement? the agent saying "done" is not evidence | output should carry evidence (Allium appends independent verification and an audit anchor) |
 | commands "bound to the intended recipient" | events go to every viewer of a session | say how a one-to-many stream is addressed and what its signature promises |
 | canonical encoding (open question 2) | ConnectOnion's host accepts three byte forms (`auth.py:64-80`) | one canonical rule |
 | every operation needs a non-interactive CLI form | easy on ConnectOnion: `ApprovalPendingError` + `respond_to_approval()` already make the approval flow scriptable | a minimum set of exit-code classes |
 
 The proposal's open questions on address format and rotation (1), E2E
 encryption (3) and namespace (5) didn't come up in a local deployment.
-ShellGuard uses the reference address profile through `connectonion.address`,
+Allium uses the reference address profile through `connectonion.address`,
 and claims nothing about E2E.

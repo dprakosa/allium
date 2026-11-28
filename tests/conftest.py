@@ -28,17 +28,17 @@ def make_repo(root: Path, files: dict[str, str] | None = None, gitignore: str = 
 
 @pytest.fixture()
 def state(tmp_path, monkeypatch):
-    """Isolated ShellGuard state (sessions, journals) for one test."""
+    """Isolated Allium state (sessions, journals) for one test."""
     d = tmp_path / "state"
     monkeypatch.setenv("XDG_STATE_HOME", str(d))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-    return d / "shellguard"
+    return d / "allium"
 
 
 @pytest.fixture(scope="session")
 def staged_ready():
     """Staged-sandbox tests fail loudly (not skip) if prerequisites are missing."""
-    from shellguard.sandbox import prereq
+    from allium.sandbox import prereq
     for check in (prereq.check_bwrap_overlay(), prereq.check_systemd_user(), prereq.check_cgroup_delegation()):
         if not check["ok"]:  # pragma: no cover
             pytest.fail(f"staged sandbox prerequisite missing: {check['check']}: {check['detail']}")

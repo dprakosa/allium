@@ -1,7 +1,7 @@
 import json
 import multiprocessing
 
-from shellguard.audit import GENESIS, AuditLog, read, verify
+from allium.audit import GENESIS, AuditLog, read, verify
 
 
 def _fill(path, n=5):

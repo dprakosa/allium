@@ -11,11 +11,11 @@ from pathlib import Path
 
 import pytest
 
-from shellguard import config
-from shellguard.profile import Profile
-from shellguard.sandbox import systemd
-from shellguard.sandbox.base import cleanup_stale
-from shellguard.sandbox.staged import StagedSandbox
+from allium import config
+from allium.profile import Profile
+from allium.sandbox import systemd
+from allium.sandbox.base import cleanup_stale
+from allium.sandbox.staged import StagedSandbox
 
 from .conftest import make_repo
 
@@ -65,8 +65,8 @@ def test_teardown_on_exception(start):
 SCRIPT = r"""
 import sys, time
 from pathlib import Path
-from shellguard.profile import Profile
-from shellguard.sandbox.staged import StagedSandbox
+from allium.profile import Profile
+from allium.sandbox.staged import StagedSandbox
 ws, up, wk = (Path(p) for p in sys.argv[1:4])
 with StagedSandbox.start(ws, up, wk, Profile(timeout=30)) as sb:
     print(sb.run_id, sb.run_dir, sb.pid, flush=True)
@@ -91,7 +91,7 @@ def test_teardown_on_sigint(tmp_path, staged_ready):
 
 def test_controller_crash_kills_the_sandbox_and_cleanup_removes_residue(tmp_path, staged_ready):
     """SIGKILL of the controller: bwrap's --die-with-parent ends the sandbox at once; the run directory is left behind
-    and `shellguard doctor --fix` removes it. (A crashed controller cannot run its own teardown.)"""
+    and `allium doctor --fix` removes it. (A crashed controller cannot run its own teardown.)"""
     p, run_id, run_dir, pid = _spawn(tmp_path)
     p.send_signal(signal.SIGKILL)
     p.wait(timeout=5)
@@ -130,7 +130,7 @@ def test_sandbox_lifetime_ceiling(tmp_path, staged_ready):
 
 
 def test_refuses_to_run_without_bwrap(tmp_path, monkeypatch, staged_ready):
-    from shellguard.errors import SandboxUnavailable
+    from allium.errors import SandboxUnavailable
     monkeypatch.setenv("PATH", "/nonexistent")
     ws = make_repo(tmp_path / "ws", {"a": "a\n"})
     with pytest.raises(SandboxUnavailable):

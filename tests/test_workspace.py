@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from shellguard.workspace import GitWorkspace, Unsupported
+from allium.workspace import GitWorkspace, Unsupported
 
 from .conftest import git, make_repo
 
@@ -76,7 +76,7 @@ def test_unsupported_layouts_are_refused(layout, tmp_path):
 
 
 def test_refuses_home_as_a_workspace(monkeypatch):
-    from shellguard.sandbox.view import home
+    from allium.sandbox.view import home
     if not (home() / ".git").exists():
         with pytest.raises(Unsupported):
             GitWorkspace.open(home())

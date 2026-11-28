@@ -4,7 +4,7 @@ A workspace has at most one open session. Every ``exec`` in it runs in a fresh s
 directory, so changes accumulate. Nothing reaches the real workspace until ``apply`` materialises a reviewed change
 bundle, identified by its digest.
 
-State lives under ``$XDG_STATE_HOME/shellguard/`` (never in the workspace, never mounted into a sandbox)::
+State lives under ``$XDG_STATE_HOME/allium/`` (never in the workspace, never mounted into a sandbox)::
 
     sessions/<id>/session.json    workspace, state (open | applied | discarded), base manifest digest
     sessions/<id>/base.json       the session-start manifest: the "before" of every change
@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import __version__, audit, bundle, config
-from .errors import ShellGuardError
+from .errors import AlliumError
 from .manifest import CaptureError, changes, manifest
 from .profile import Profile
 from .sandbox.result import ExecResult
@@ -37,7 +37,7 @@ from .sandbox.staged import StagedSandbox
 from .workspace import GitWorkspace
 
 
-class SessionError(ShellGuardError):
+class SessionError(AlliumError):
     pass
 
 
@@ -101,7 +101,7 @@ class Session:
             return cls(matches[0])
         s = cls.current(workspace)
         if s is None:
-            raise SessionError(f"no open session for {workspace}; start one with `shellguard exec -- COMMAND`")
+            raise SessionError(f"no open session for {workspace}; start one with `allium exec -- COMMAND`")
         return s
 
     @classmethod
@@ -134,7 +134,7 @@ class Session:
         s = cls(d)
         warnings = ws.likely_secrets()
         s.journal.append("session.open", workspace=str(ws.root), git_head=meta["git_head"],
-                         base_sha256=meta["base_sha256"], files=len(base), shellguard=__version__,
+                         base_sha256=meta["base_sha256"], files=len(base), allium=__version__,
                          likely_secrets=warnings)
         return s, ws, warnings
 
@@ -157,7 +157,7 @@ class Session:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                raise SessionError(f"session {self.id} is busy (another ShellGuard command is using it)") from None
+                raise SessionError(f"session {self.id} is busy (another Allium command is using it)") from None
             yield
         finally:
             os.close(fd)
@@ -235,7 +235,7 @@ class Session:
                 raise SessionError("there are no staged changes to apply")
             if not current.digest.startswith(digest) or len(digest) < 12:
                 raise SessionError(f"the staged changes are change set {current.digest[:16]}, not {digest[:16]}: "
-                                   "they changed after review; run `shellguard diff` again")
+                                   "they changed after review; run `allium diff` again")
             try:
                 result = bundle.apply(current.dir, self.workspace, current.digest)
             except bundle.BundleError as e:

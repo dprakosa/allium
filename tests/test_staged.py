@@ -13,9 +13,9 @@ from pathlib import Path
 
 import pytest
 
-from shellguard.profile import Profile
-from shellguard.sandbox.staged import StagedSandbox
-from shellguard.sandbox.view import Refused, home
+from allium.profile import Profile
+from allium.sandbox.staged import StagedSandbox
+from allium.sandbox.view import Refused, home
 
 from .conftest import make_repo
 
@@ -236,7 +236,7 @@ def test_session_slice_limits_are_set(sandbox):
 def test_default_budget_fits_realistic_workloads(sandbox):
     """F-3: a fixed 256 MiB ceiling OOM-killed ordinary tools. The default budget (half of RAM) must let
     a command use 1 GiB."""
-    from shellguard.config import mem_total
+    from allium.config import mem_total
     if mem_total() < 4 * 1024**3:
         pytest.skip("needs a host with at least 4 GiB of RAM")
     r = sandbox().run("python3 -c \"b = bytearray(1 << 30); b[::4096] = b'x' * (len(b) // 4096); print('ok')\"")

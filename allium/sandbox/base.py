@@ -1,7 +1,7 @@
 """The sandbox lifecycle: one bubblewrap process per session, commands joined into it.
 
 ``start``
-    * makes ``$XDG_RUNTIME_DIR/shellguard/<run>/`` (tmpfs, 0700) for the run's host-side scratch state and records
+    * makes ``$XDG_RUNTIME_DIR/allium/<run>/`` (tmpfs, 0700) for the run's host-side scratch state and records
       its owner, so ``cleanup_stale`` never touches a live run;
     * starts ``bwrap`` (options passed over a pipe, so ``/proc/1/cmdline`` reveals nothing) in its own systemd scope,
       inside the run's slice, with the seccomp profile applied to the sandbox's init;
@@ -146,7 +146,7 @@ class Sandbox:
                 break
         err = self._bwrap.stderr.read().decode() if self._bwrap and self._bwrap.stderr else ""
         raise SandboxUnavailable(f"bubblewrap did not start the sandbox: {err.strip() or 'no output'}",
-                                 "run `shellguard doctor`")
+                                 "run `allium doctor`")
 
     def _wait_ready(self) -> None:
         boot = self.log_dir / "boot.log"
@@ -182,7 +182,7 @@ class Sandbox:
             unit=unit, slice_=self.slice, memory_max=limits.memory_max, tasks_max=limits.tasks_max,
             cpu_quota=limits.cpu_quota, runtime_max_sec=limits.runtime_max_sec,
         ) + [
-            sys.executable, "-I", "-m", "shellguard.sandbox.launch", "exec",
+            sys.executable, "-I", "-m", "allium.sandbox.launch", "exec",
             "--pid", str(self.pid), "--profile", self.seccomp_profile, "--report-fd", str(rep_w),
             "--cpu-seconds", str(limits.cpu_seconds), "--fsize", str(limits.file_size_bytes),
             "--nofile", str(limits.open_files), "--cwd", cwd,

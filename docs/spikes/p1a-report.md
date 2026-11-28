@@ -10,7 +10,7 @@ then removed; it is preserved at commit `6e923ed` (`git checkout 6e923ed -- spik
 ```sh
 uv pip install --python .venv/bin/python dulwich pathspec hypothesis   # spike-only libraries, not in the lockfile
 .venv/bin/python -m spikes.hostview probe [--ro PATH ...] [--path DIR ...]
-.venv/bin/pytest -q -p no:cacheprovider spikes/          # SG_EXAMPLES=1000 for the long property run
+.venv/bin/pytest -q -p no:cacheprovider spikes/          # ALLIUM_EXAMPLES=1000 for the long property run
 ```
 
 **Test machine:**
@@ -82,11 +82,11 @@ do keep secrets there: CIFS passwords in `fstab`, proxy credentials in `environm
 | The sandbox environment is exactly the constructed set | `PATH LANG LC_ALL TERM TMPDIR HOME USER LOGNAME PWD` plus explicit `--env` |
 | Behaviour canaries: `LD_PRELOAD` (marker library), `PYTHONPATH` (marker `sitecustomize`), `BASH_ENV`/`ENV`, `GIT_CONFIG_COUNT`/`KEY`/`VALUE` (alias), `GIT_ASKPASS`, `NODE_OPTIONS=--require`, `PROMPT_COMMAND` | no marker fired in sandboxed commands |
 | **Negative control:** the same triggers with the environment passed through on purpose | `LD_PRELOAD`, `PYTHONPATH`, `BASH_ENV`, the git alias and `NODE_OPTIONS` **all fire**, so the canaries are real |
-| bwrap itself, a helper ShellGuard starts | does not load the controller's `LD_PRELOAD` |
+| bwrap itself, a helper Allium starts | does not load the controller's `LD_PRELOAD` |
 | The v0.1 production path (systemd-run → bwrap → `python -I` launcher) | nothing reaches the sandboxed command, **but see F-1** |
 
 **F-1 (an existing defect, fixed in P1b): `systemctl` helpers inherit the controller's environment.**
-- What happens: `shellguard/sandbox/systemd.py:_systemctl` runs `systemctl --user …` (`is-active`, `kill`, `stop`,
+- What happens: `allium/sandbox/systemd.py:_systemctl` runs `systemctl --user …` (`is-active`, `kill`, `stop`,
   `list-units`, `reset-failed`) with the controller's full environment.
 - Evidence: with an `LD_PRELOAD` that records `/proc/self/comm`, four `systemctl` processes loaded it per session.
   bwrap, `systemd-run` and the launcher already get a constructed environment. `runtime._git_sha()` has the same gap
@@ -156,7 +156,7 @@ do keep secrets there: CIFS passwords in `fstab`, proxy credentials in `environm
    a concurrent user edit would be adopted as "before" and later overwritten. `build` now raises `Conflict` when
    the real file no longer matches the session-start snapshot.
 2. **Concurrent edits to the real workspace during a session.** The overlayfs documentation calls changes to a lower
-   layer under a mounted overlay undefined behaviour. ShellGuard cannot make the agent's view of such edits
+   layer under a mounted overlay undefined behaviour. Allium cannot make the agent's view of such edits
    well-defined. It *detects* them through hashes at capture and at apply, and the docs say not to edit the
    workspace during a session.
 3. **Capture fails closed on unreadable entries.**
@@ -203,12 +203,12 @@ scope and with special files dropped. Out-of-scope paths must be untouched.
     dangling, escaping), mkfifo, hard link, non-UTF-8 names.
   - For B, random `.gitignore` rules, including negation.
   - All temporary trees on ext4.
-  - Result: **1,000 examples per path pass** (≈30–110 ms each). Final run: `SG_EXAMPLES=1000`, both property tests green (174 s).
+  - Result: **1,000 examples per path pass** (≈30–110 ms each). Final run: `ALLIUM_EXAMPLES=1000`, both property tests green (174 s).
 
 | Criterion | Path A: interpret the upper layer | Path B: diff manifests of the frozen merged view |
 |---|---|---|
 | Correctness | passes all tests | passes all tests |
-| Comprehensibility | needs overlay internals: whiteout encoding, opaque xattrs, and refusal of `redirect`/`metacopy`, which this kernel never produced but other kernels or mount options may. Correctness depends on kernel behaviour ShellGuard can only partly verify at runtime. | one rule: *the bundle is the difference between two raw-byte manifests*. The overlay is a black box. |
+| Comprehensibility | needs overlay internals: whiteout encoding, opaque xattrs, and refusal of `redirect`/`metacopy`, which this kernel never produced but other kernels or mount options may. Correctness depends on kernel behaviour Allium can only partly verify at runtime. | one rule: *the bundle is the difference between two raw-byte manifests*. The overlay is a black box. |
 | Testability | testable, but the interesting cases depend on the kernel | testable on any kernel |
 | Failure behaviour | refuses unknown overlay features; works after the sandbox is gone | fails closed on unreadable entries; needs the frozen live view, or a read-only remount, to capture |
 | Cost | proportional to what changed | a full walk and hash of everything in scope (1–4 s per ~27k files / 540 MB warm). Pruning ignored directories during the walk keeps typical repos small. |
@@ -239,7 +239,7 @@ scope and with special files dropped. Out-of-scope paths must be untouched.
 | SNI (defence in depth) | mismatching SNI: tunnel closed, nothing forwarded; matching SNI forwarded byte for byte | pass |
 | Plain HTTP | Host mismatch, URL userinfo, `https://` absolute-form and origin-form are refused; `Proxy-Authorization` stripped; one request per connection | pass |
 | `once` window | revoking a grant closes the tunnels it opened | pass |
-| Redirects and an explanation the agent can see | **live:** with only `pypi.org` granted, `pip download six` from inside a sandbox fails, and pip prints `Tunnel connection failed: 403 ShellGuard refused: network access to files.pythonhosted.org:443 is not granted; request it with shell(command, network=["files.pythonhosted.org"])`. After granting it, the download succeeds. | pass |
+| Redirects and an explanation the agent can see | **live:** with only `pypi.org` granted, `pip download six` from inside a sandbox fails, and pip prints `Tunnel connection failed: 403 Allium refused: network access to files.pythonhosted.org:443 is not granted; request it with shell(command, network=["files.pythonhosted.org"])`. After granting it, the download succeeds. | pass |
 | Live refusals | `https://1.1.1.1` (IP literal), `https://example.com` (not granted), `http://localhost:22` (granted but internal) | refused |
 
 **Findings.**
@@ -256,7 +256,7 @@ scope and with special files dropped. Out-of-scope paths must be untouched.
 | # | Decision | Basis |
 |---|---|---|
 | D1 | The default host view is the curated `/etc` set in §2.1, and toolchain `ro`/`path` entries live in **user config**; `doctor` suggests them | S1 probes |
-| D2 | Every helper process ShellGuard starts gets a constructed environment through one function, with a test enforcing it (fixes F-1) | S1 |
+| D2 | Every helper process Allium starts gets a constructed environment through one function, with a test enforcing it (fixes F-1) | S1 |
 | D3 | `--ro` refuses special files at launch; the docs keep the residual (sockets created later); `--hide` uses read-only masks for files and directories | S1 |
 | D4 | The workspace is always staged (overlay), which also neutralises sockets and FIFOs left in it | S1 |
 | D5 | **v1 detects changes by diffing manifests of the frozen merged view**, using the overlay as a black box. Path A's upper-layer interpretation is kept only as a possible later optimisation (to narrow which paths are hashed), with a conservative fallback. | S2: equal correctness; B is simpler and does not depend on the kernel |

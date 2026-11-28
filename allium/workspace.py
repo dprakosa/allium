@@ -16,14 +16,14 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .errors import ShellGuardError
+from .errors import AlliumError
 from .sandbox.view import home, secret_dirs
 
 SECRET_NAMES = (".env", ".env.local", ".envrc", "credentials.json", "id_rsa", "id_ed25519", ".npmrc", ".pypirc")
 SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".tfstate")
 
 
-class Unsupported(ShellGuardError):
+class Unsupported(AlliumError):
     pass
 
 
@@ -34,8 +34,8 @@ def find_workspace(start: Path) -> Path:
         cur = ws.parent
         while cur != cur.parent:
             if (cur / ".git").exists():
-                raise Unsupported(f"{ws} is inside the repository at {cur}; run ShellGuard from the top level "
-                                  f"(shellguard -C {cur} ...)")
+                raise Unsupported(f"{ws} is inside the repository at {cur}; run Allium from the top level "
+                                  f"(allium -C {cur} ...)")
             cur = cur.parent
         raise Unsupported(f"{ws} is not a Git workspace (v1 supports Git workspaces only)")
     h = home().resolve()
