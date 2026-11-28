@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import shlex
 import sys
 import time
@@ -118,9 +117,8 @@ def _cmd_exec(a) -> int:
         print(file=sys.stderr)
     if r.timed_out:
         ui.say("stopped", f"after {profile.timeout:.0f}s (--timeout)", "red")
-    for refusal in out.net_refusals or []:
-        ui.say("blocked", f"{refusal.split(': ', 1)[0]} · not granted", "red")
-        ui.more("allow a host for one command with --net HOST")
+    for refusal in dict.fromkeys(r.split(": ", 1)[0] for r in out.net_refusals or []):
+        ui.say("blocked", ui.style(refusal.split(": ", 1)[0], "red") + ui.style(" · not granted", "dim"), "red")
     if r.report.get("oom_kills"):
         ui.say("killed", f"{ui.plural(r.report['oom_kills'], 'process')} by the memory limit "
                f"({_size(profile.memory_bytes())}, memory = {profile.memory!r})", "red")
@@ -136,9 +134,10 @@ def _cmd_exec(a) -> int:
 
 
 def _caps_text(caps: list[str]) -> str:
-    hosts = [c.removeprefix("net:") for c in caps]
-    plain = [h for h in hosts if ":" not in h]
-    return ", ".join(hosts) + (" (HTTPS and HTTP)" if plain and len(plain) == len(hosts) else "")
+    from . import ui
+
+    plain = all(":" not in c.removeprefix("net:") for c in caps)
+    return ui.hosts(caps, "cyan") + (ui.style(" · HTTPS and HTTP", "dim") if plain else "")
 
 
 def _terminal_approver(tty: bool):
@@ -155,7 +154,6 @@ def _terminal_approver(tty: bool):
         if event.get("reason"):
             reason = sanitize(event["reason"]).replace("\n", " ")[:300]
             ui.say("reason", f"{reason}  {ui.style('(unverified)', 'dim')}")
-        ui.more(ui.style("anything sent to these hosts can include workspace contents", "dim"))
         prompt = f"{ui.style('allow?'.rjust(ui.LABEL), 'bold', 'yellow')}  [o]nce  [s]ession  [N]o › "
         answer = input(prompt).strip().lower()
         if answer in ("o", "once", "s", "session", "y", "yes"):
@@ -163,9 +161,6 @@ def _terminal_approver(tty: bool):
         reason = input(f"{'why?'.rjust(ui.LABEL)}  (optional, shown to the agent) › ").strip()
         return {"approved": False, "feedback": reason or "declined"}
     return approve
-
-
-_REFUSED = re.compile(r"note: network refused: ([^\s:]+:\d+)")
 
 
 def _render(e: dict) -> None:
@@ -182,14 +177,11 @@ def _render(e: dict) -> None:
         lines = [x for x in sanitize(str(e.get("result") or "")).strip().splitlines() if x.strip()]
         if not lines:
             return
-        blocked = dict.fromkeys(m[1] for x in lines if (m := _REFUSED.match(x)))
-        for where in blocked:                    # connections Allium refused while the command ran
-            ui.say("blocked", f"{where} · not granted", "red")
         if lines[0].startswith("exit code:"):
             output = [x for x in lines[1:] if x not in ("stdout:", "stderr:") and not x.startswith("note: ")]
             preview = " ".join(output[-1].split()) if output else ""      # results and errors come last
-            ui.more(ui.style(f"exit {lines[0].split(':', 1)[1].strip()}" + (f" · {preview[:100]}" if preview else ""),
-                             "dim"))
+            code = int(lines[0].split(":", 1)[1].strip())
+            ui.more(ui.status(code) + (ui.style(f" · {preview[:100]}", "dim") if preview else ""))
         else:
             ui.more(ui.style(lines[0][:160], "dim"))
 
@@ -198,6 +190,7 @@ def _cmd_run(a) -> int:
     from . import ui
     from .agent import make_llm
     from .run import RunUI, execute
+    from .session import operator
     from .text import sanitize
 
     task = " ".join(a.task).strip() or (input("Task: ").strip() if sys.stdin.isatty() else "")
@@ -213,7 +206,19 @@ def _cmd_run(a) -> int:
         g = input("\ninterrupted. Guidance to continue with (empty line to stop): ").strip()
         return g or None
 
-    run_ui = RunUI(approve=_terminal_approver(tty), event=_render, resume=resume,
+    names = {operator(): "you"}
+
+    last: list[str] = [""]
+
+    def record(rec: dict) -> None:               # decisions and refusals, as they happen; repeats shown once
+        if rec["kind"] in ("capability.decided", "net.refused") and (shown := ui.event(rec, names)):
+            if shown != last[0]:
+                print(shown, file=sys.stderr, flush=True)
+            last[0] = shown
+        elif rec["kind"] == "exec":
+            last[0] = ""
+
+    run_ui = RunUI(approve=_terminal_approver(tty), event=_render, resume=resume, record=record,
                    note=lambda text: ui.say("note", text, "yellow"))
     r = execute(_workspace(a), task, llm, profile, run_ui, net=a.net, model_label=a.model)
     print("\n" + sanitize(r.summary).strip() + "\n")
@@ -222,7 +227,7 @@ def _cmd_run(a) -> int:
     if r.capture_error:
         ui.say("staged", f"changes are staged but cannot be summarised: {r.capture_error}", "red")
         return 1
-    ui.changes(r.changes, hint=not tty)          # at a terminal, the review prompt follows
+    ui.changes(r.changes, hint=False)
     if r.changes and tty:
         return _review_and_apply(r.session)
     return 1 if r.error else 0
@@ -251,7 +256,6 @@ def _cmd_serve(a) -> int:
             ui.say("participant", f"{names[p.id]} {ui.style(ui.short(p.id).removeprefix('co:'), 'dim')}"
                    f" · may grant {grants}{'' if 'apply' in p.may_grant else ' · cannot apply'}")
         _secret_notes(info["warnings"])
-        ui.more(ui.style("Ctrl-C stops serving; staged changes are then yours to review", "dim"))
         print(file=sys.stderr)
         t = threading.Thread(target=ui.follow, args=(Path(info["journal"]), stop, names, sys.stderr), daemon=True)
         t.start()
@@ -275,10 +279,9 @@ def _cmd_serve(a) -> int:
     if not b.manifest["ops"]:
         ui.say("stopped", "no staged changes")
         return 0
-    ui.say("staged", f"{ui.plural(len(b.manifest['ops']), 'change')}, not applied · change set {b.digest[:16]}",
+    ui.say("staged", f"{ui.plural(len(b.manifest['ops']), 'change')}, not applied · change set {ui.digest(b.digest)}",
            "yellow")
     if not sys.stdin.isatty():
-        ui.say("next", f"allium diff, then allium apply {b.digest[:16]}", "dim")
         return 0
     return _review_and_apply(session)
 
@@ -294,24 +297,26 @@ def _review_and_apply(session) -> int:
             print()
             sys.stdout.write(ui.diff(text))
             print()
-            ui.say("change set", b.digest, stream=sys.stdout)
+            ui.say("change set", ui.style(b.digest, "yellow", stream=sys.stdout), stream=sys.stdout)
         elif choice == "a":
             b, text = session.review()
             print()
             sys.stdout.write(ui.diff(text))
             print()
-            question = f"{ui.style('apply?'.rjust(ui.LABEL), 'bold', 'yellow')}  change set {b.digest[:16]} [y/N] › "
+            question = (f"{ui.style('apply?'.rjust(ui.LABEL), 'bold', 'yellow')}  change set "
+                        f"{ui.digest(b.digest, sys.stdout)} [y/N] › ")
             if input(question).strip().lower() == "y":
                 r = session.apply(b.digest)
-                ui.say("applied", f"{ui.plural(r['ops'], 'change')} from change set {r['digest'][:16]}", "green",
-                       stream=sys.stdout)
+                ui.say("applied", f"{ui.plural(r['ops'], 'change')} · change set {ui.digest(r['digest'], sys.stdout)}",
+                       "green", stream=sys.stdout)
                 return 0
         elif choice == "x":
             session.discard()
             ui.say("discarded", "the staged changes", stream=sys.stdout)
             return 0
         elif choice in ("k", ""):
-            ui.say("kept", "staged; review later with allium diff", stream=sys.stdout)
+            b, _ = session.review()
+            ui.say("kept", f"staged · change set {ui.digest(b.digest, sys.stdout)}", stream=sys.stdout)
             return 0
 
 
@@ -334,8 +339,8 @@ def _cmd_diff(a) -> int:
         return 0
     sys.stdout.write(ui.diff(text))
     print()
-    ui.say("change set", b.digest, stream=sys.stdout)
-    ui.say("apply", f"allium apply {b.digest[:16]}", "dim", stream=sys.stdout)
+    ui.say("change set", ui.style(b.digest, "yellow", stream=sys.stdout), stream=sys.stdout)
+    ui.say("apply", ui.style(f"allium apply {b.digest[:16]}", "dim", stream=sys.stdout), stream=sys.stdout)
     return 0
 
 
@@ -345,8 +350,8 @@ def _cmd_apply(a) -> int:
 
     s = Session.get(_workspace(a), None)
     r = s.apply(a.digest)
-    ui.say("applied", f"{ui.plural(r['ops'], 'change')} from change set {r['digest'][:16]}{_where(s.workspace)}",
-           "green", stream=sys.stdout)
+    ui.say("applied", f"{ui.plural(r['ops'], 'change')} · change set {ui.digest(r['digest'], sys.stdout)}"
+           f"{_where(s.workspace)}", "green", stream=sys.stdout)
     return 0
 
 
@@ -390,9 +395,8 @@ def _show_journal(path: Path, a, verify) -> int:
         if a.json:
             _out({"ok": ok, "path": str(path), "records": len(records), "head": head, "problems": problems}, True)
         elif ok:
-            ui.say("verified", f"{ui.plural(len(records), 'record')} · head {head[:16]}", "green", stream=sys.stdout)
-            ui.more(ui.style("keep the head to check later that nothing was rewritten: --expect-head", "dim"),
-                    sys.stdout)
+            ui.say("verified", f"{ui.plural(len(records), 'record')} · head {ui.digest(head, sys.stdout)}", "green",
+                   stream=sys.stdout)
         else:
             ui.say("FAILED", "the journal does not verify", "red", stream=sys.stdout)
             for problem in problems:

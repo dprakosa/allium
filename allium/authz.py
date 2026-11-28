@@ -155,7 +155,7 @@ class Authority:
                 if scope == "session":
                     self._session.append(d)
         self.record("capability.decided", request=req.id, approver=approver, approved=d.approved, scope=d.scope,
-                    granted=d.granted, reason=d.reason, refused_by_policy=d.refused_by_policy, grant=d.id,
+                    capabilities=list(req.capabilities), granted=d.granted, reason=d.reason, refused_by_policy=d.refused_by_policy, grant=d.id,
                     expires_at=d.expires_at)
         return d
 

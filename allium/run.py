@@ -40,6 +40,7 @@ class RunUI:
     resume: Callable[[], str | None] = lambda: None          # guidance to continue with, or None to stop
     interrupt_when: Callable[[dict], bool] | None = None      # interrupt when an event matches
     interrupt_signal: threading.Event | None = None           # set from any thread to interrupt (like Ctrl-C)
+    record: Callable[[dict], None] | None = None             # each journal record, as it is written
 
 
 @dataclass
@@ -58,6 +59,8 @@ def execute(start: Path, task: str, llm, profile: Profile, ui: RunUI | None = No
 
     ui = ui or RunUI()
     session, _ws, warnings = Session.open(start)
+    if ui.record:
+        session.journal.subscribe(ui.record)
     authority = session.authority()
     session.journal.append("run.start", task=task, model=model_label or getattr(llm, "model", "?"),
                            approver=operator(), likely_secrets=warnings)

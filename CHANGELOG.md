@@ -8,7 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- `allium run` shows connections it blocked while a command ran, as `exec` and `serve` do.
+- `allium run` shows grants and blocked connections as they happen, from the journal, like `allium serve`.
+- Decisions in the journal record the requested capabilities.
+
+### Changed
+
+- Terser CLI output: explanatory hints removed; hosts, digests and exit codes are coloured; repeated lines are
+  shown once.
 
 ## [0.2.0] - 2026-11-29
 

@@ -72,6 +72,12 @@ class AuditLog:
         self.path = Path(path)
         self.actor = actor
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._listeners: list = []
+
+    def subscribe(self, fn) -> None:
+        """Call ``fn(record)`` after every append in this process (e.g. a live view). A failing listener never
+        affects the journal."""
+        self._listeners.append(fn)
 
     def append(self, kind: str, **data: Any) -> dict:
         fd = os.open(self.path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
@@ -93,6 +99,11 @@ class AuditLog:
                 os.fsync(f.fileno())
             finally:
                 fcntl.flock(f, fcntl.LOCK_UN)
+        for fn in self._listeners:
+            try:
+                fn(rec)
+            except Exception:  # noqa: BLE001 - display must never break journalling
+                pass
         return rec
 
     def head(self) -> str:

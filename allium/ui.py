@@ -65,7 +65,7 @@ def changes(ch: list[tuple[str, str]], stream: TextIO | None = None, hint: bool 
     if len(ch) > 20:
         more(style(f"… and {len(ch) - 20} more", "dim", stream=stream), stream)
     if hint:
-        say("next", "allium diff", "dim", stream=stream)
+        say("next", style("allium diff", "dim", stream=stream), stream=stream)
 
 
 def diff(text: str, stream: TextIO | None = None) -> str:
@@ -103,47 +103,65 @@ def short(text: str, names: dict[str, str] | None = None) -> str:
     return _CO_ADDRESS.sub(lambda m: m[1] + "…", text)
 
 
+def digest(d: str, stream: TextIO | None = None) -> str:
+    """A change-set digest, shortened and highlighted like a git commit hash."""
+    return style(d[:16], "yellow", stream=stream)
+
+
+def hosts(caps, color: str, stream: TextIO | None = None) -> str:
+    return ", ".join(style(c.removeprefix("net:"), color, stream=stream) for c in caps)
+
+
+def status(code: int, stream: TextIO | None = None) -> str:
+    return style(f"exit {code}", "dim", "green" if code == 0 else "red", stream=stream)
+
+
 def event(rec: dict, names: dict[str, str] | None = None, stream: TextIO | None = None) -> str | None:
-    """A journal record as one line of ``allium serve``'s live view, or None for records not worth showing live."""
+    """A journal record as one line of a live view (``allium serve``, ``allium run``), or None for records not
+    shown live. Participants appear by name; ``you`` is the operator."""
     from .text import visible
 
     d, kind = rec["data"], rec["kind"]
 
-    def s(x) -> str:
-        return short(visible(" ".join(str(x).split())), names)
+    def s(x, n: int = 120) -> str:
+        return short(visible(" ".join(str(x).split())), names)[:n]
 
-    def ln(label, text, *colors) -> str:
-        return line(label, text[:160], *colors, stream=stream)
+    def dim(x: str) -> str:
+        return style(x, "dim", stream=stream)
+
+    def ln(label: str, text: str, *colors: str) -> str:
+        return line(label, text, *colors, stream=stream)
+
+    def by(who: str) -> str:
+        return "" if who == "you" else f" · {who}"
 
     if kind == "participant.joined":
         return ln("joined", s(d["participant"]), "cyan")
     if kind == "turn.start":
         return ln("task", s(d.get("prompt", "")))
     if kind == "exec":
-        status = f"exit {d['exit_code']}" + (f" · {plural(d['staged_count'], 'staged change')}"
-                                             if d.get("staged_count") else "")
-        return ln("$", f"{s(d['command'])[:110]}  {style(status, 'dim', stream=stream)}", "dim")
+        staged = f" · {plural(d['staged_count'], 'staged change')}" if d.get("staged_count") else ""
+        return ln("$", f"{s(d['command'], 100)}  {status(d['exit_code'], stream)}{dim(staged)}", "dim")
     if kind == "capability.requested":
-        hosts = ", ".join(c.removeprefix("net:") for c in d.get("capabilities", []))
-        return ln("request", f"network: {hosts}", "yellow")
+        return ln("request", hosts(d.get("capabilities", []), "cyan", stream), "yellow")
     if kind == "capability.decided":
         who = s(d["approver"])
         if d["approved"]:
-            scope = "this command" if d.get("scope") == "once" else "the session"
-            return ln("granted", f"{', '.join(c.removeprefix('net:') for c in d['granted'])} by {who}, for {scope}",
+            return ln("granted", hosts(d["granted"], "green", stream) + dim(f" · {d.get('scope', 'once')}{by(who)}"),
                       "green")
-        return ln("refused", s(d.get("reason") or f"by {who}"), "red")
+        reason = s(d.get("reason") or "declined", 80)
+        return ln("refused", hosts(d.get("capabilities") or [], "red", stream) + dim(f" · {reason}{by(who)}"), "red")
     if kind == "capability.refused":
-        return ln("refused", f"{d.get('capability')}: {s(d.get('approver'))} has no {d.get('capability')} grant", "red")
+        return ln("refused", f"{d.get('capability')}" + dim(f" · not in {s(d.get('approver'))}'s grant"), "red")
     if kind == "net.connection":
-        return ln("network", f"{d['host']}:{d['port']}", "dim")
+        return ln("network", dim(f"{d['host']}:{d['port']}"), "dim")
     if kind == "net.refused":
-        return ln("blocked", f"{d['host']}:{d['port']} · not granted", "red")
+        return ln("blocked", style(f"{d['host']}:{d['port']}", "red", stream=stream) + dim(" · not granted"), "red")
     if kind == "changes.reviewed":
-        n = len(d.get("ops", []))
-        return ln("staged", f"{plural(n, 'change')} · change set {d['digest'][:16]}", "yellow")
+        return ln("staged", f"{plural(len(d.get('ops', [])), 'change')} · change set {digest(d['digest'], stream)}",
+                  "yellow")
     if kind == "changes.applied":
-        return ln("applied", f"change set {d['digest'][:16]} by {s(d.get('applied_by'))}", "green")
+        return ln("applied", f"change set {digest(d['digest'], stream)}{dim(by(s(d.get('applied_by'))))}", "green")
     if kind == "agent.error":
         return ln("error", s(d.get("error", "")), "red")
     if kind == "interrupt":

@@ -110,6 +110,19 @@ def test_serve_shows_journal_records_live_by_participant_name(tmp_path, capsys, 
         "          $  pytest\\x1b[2K  exit 1",
         "    blocked  pypi.org:443 · not granted",
         "             (repeated 2×)",
-        "    granted  pypi.org by supervisor, for the session",
-        "    refused  apply: supervisor has no apply grant",
+        "    granted  pypi.org · session · supervisor",
+        "    refused  apply · not in supervisor's grant",
     ]
+
+
+def test_listeners_see_every_record_and_cannot_break_the_journal(tmp_path):
+    from allium import audit
+    from allium.audit import AuditLog
+
+    j, seen = AuditLog(tmp_path / "journal.jsonl", "local:test"), []
+    j.subscribe(lambda rec: 1 / 0)                                 # a broken display
+    j.subscribe(lambda rec: seen.append(rec["kind"]))
+    j.append("a")
+    j.append("b", x=1)
+    assert seen == ["a", "b"]
+    assert audit.verify(j.path)[0]

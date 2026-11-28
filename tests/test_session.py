@@ -65,7 +65,7 @@ def test_exec_stages_diff_is_exact_and_apply_applies_exactly_that(sg, repo):
     digest = _digest(d)
 
     a = sg(repo, "apply", digest[:16], check=True)
-    assert f"applied  1 change from change set {digest[:16]}" in a.stdout or f"from change set {digest[:16]}" in a.stdout
+    assert f"applied  4 changes · change set {digest[:16]}" in a.stdout
     assert (repo / "calc.py").read_text() == "def add(a, b):\n    return a + b\n"
     assert not (repo / "old.txt").exists() and (repo / "new.txt").read_text() == "hi\n"
     assert not (repo / "build").exists() and not (repo / "debug.log").exists()
