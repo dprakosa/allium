@@ -91,6 +91,7 @@ class Participant:
     may_grant: tuple[str, ...] = ()
     max_scope: str = "once"
     max_ttl: float = 1800.0
+    name: str = ""                           # the operator's label for this participant
 
 
 @dataclass

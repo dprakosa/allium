@@ -22,7 +22,7 @@ jobs:
       - name: Install
         run: uv sync --locked --extra dev
       - name: Lint
-        run: uv run ruff check allium tests
+        run: uv run ruff check allium tests examples
       # The sandbox suite needs bubblewrap and a systemd user session with
       # delegated cgroups, which hosted runners do not provide. Run it locally
       # with `make test`.

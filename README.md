@@ -14,6 +14,8 @@ repository, asks before it uses the network, and changes nothing until you apply
 - **Isolation**: no access to your home directory, credentials, host processes or network (bubblewrap, seccomp,
   cgroups).
 - **Network on request**: outbound access is approved per command and per host, through an egress proxy.
+- **Remote supervision**: other ConnectOnion agents or people can drive a session; their approvals count only
+  within the grants you configured for them.
 - **Local authority**: every approval is checked against your local grants, whoever gives it.
 - **Audit log**: a hash-chained journal of commands, approvals, network connections and applied changes.
 - Built on [ConnectOnion](https://github.com/openonion/connectonion).
@@ -50,6 +52,14 @@ allium discard                            # or throw it away
 allium log --verify                       # check the journal
 ```
 
+Let a supervising agent drive the worker over ConnectOnion. It can approve what its grant allows, but only you can
+apply changes unless you grant it `apply`:
+
+```bash
+allium serve                              # prints the host address
+python examples/supervisor.py --allium 0x<host> "make the failing tests pass"
+```
+
 ## Configuration
 
 `~/.config/allium/config.toml`:
@@ -62,6 +72,10 @@ path = ["~/.cargo/bin"]
 [limits]
 memory = "50%"             # of RAM, or e.g. "6G"
 timeout = 600              # seconds per command
+
+[participants.supervisor]  # who may join `allium serve`, and what they may grant
+address = "0x…"            # their ConnectOnion address
+may_grant = ["net:pypi.org", "net:files.pythonhosted.org"]
 ```
 
 ## Documentation

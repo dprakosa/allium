@@ -64,6 +64,12 @@ def state_dir() -> Path:
     return Path(base) / "allium"
 
 
+def data_dir() -> Path:
+    """Allium's ConnectOnion host identity. Never inside a workspace (host() also reads a .env beside it)."""
+    base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(base) / "allium"
+
+
 def config_file() -> Path:
     base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
     return Path(base) / "allium" / "config.toml"

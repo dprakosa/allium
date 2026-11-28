@@ -13,6 +13,9 @@ All notable changes to this project are documented here. The format follows
   applied only as the exact reviewed change set.
 - Egress proxy with per-command, per-host grants.
 - Capability grants checked against local policy.
+- `allium serve`: remote ConnectOnion participants (configured by address) drive the worker; their approvals take
+  effect only within their grants, and applying needs the `apply` grant. `examples/supervisor.py` is a complete
+  supervising participant.
 - `allium log`: hash-chained journal with verification.
 - `allium doctor`: prerequisite checks and cleanup.
 

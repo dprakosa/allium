@@ -12,12 +12,19 @@ Only the operator decides these (the agent cannot), and nothing in the workspace
     timeout = 600
     memory = "50%"        # of physical RAM (default), or an absolute size such as "6G"
     tasks = 4096
+
+    [participants.reviewer]                 # someone who may join a served session (`allium serve`)
+    address = "0x…"                         # their ConnectOnion address: who they are
+    may_grant = ["net:pypi.org"]            # what they may authorise; add "apply" to let them apply changes
+    scope = "session"                       # widest scope they may give: "once" (default) or "session"
+    ttl = 1800                              # seconds a session-scope grant lasts
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 import tomllib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -80,3 +87,33 @@ def load(*, ro: list[str] = (), path: list[str] = (), env: list[str] = (), timeo
     )
     prof.memory_bytes()
     return prof
+
+
+ADDRESS = re.compile(r"^0x[0-9a-f]{64}$")
+
+
+def load_participants(config_path: Path | None = None) -> list:
+    """Participants from the operator's config: a ConnectOnion address (identity) and a grant (authority)."""
+    from .authz import Participant, parse_net
+
+    cfg = config_path or config.config_file()
+    data = tomllib.loads(cfg.read_text()) if cfg.exists() else {}
+    out = []
+    for name, p in (data.get("participants") or {}).items():
+        addr = str(p.get("address", "")).lower()
+        if not ADDRESS.match(addr):
+            raise AlliumError(f"{cfg}: participants.{name}.address must be a ConnectOnion address (0x + 64 hex)")
+        grants = [str(g) for g in p.get("may_grant", [])]
+        for g in grants:
+            if g == "*":
+                raise AlliumError(f"{cfg}: participants.{name}: \"*\" is reserved for the local operator")
+            if g != "apply":
+                try:
+                    parse_net(g, pattern=True)
+                except Exception as e:
+                    raise AlliumError(f"{cfg}: participants.{name}: {g!r}: {e}") from None
+        scope = str(p.get("scope", "once"))
+        if scope not in ("once", "session"):
+            raise AlliumError(f"{cfg}: participants.{name}.scope must be \"once\" or \"session\"")
+        out.append(Participant(f"co:{addr}", tuple(grants), scope, float(p.get("ttl", 1800)), name))
+    return out

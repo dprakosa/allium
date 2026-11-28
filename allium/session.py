@@ -119,6 +119,24 @@ class Live:
             net_refusals=refusals, staged=[list(c) for c in ch[:500]], staged_count=len(ch), capture_error=err)
         return ExecOutcome(res, ch, err, refusals)
 
+    @property
+    def closed(self) -> bool:
+        return self.session.state != "open"
+
+    def review(self) -> tuple[bundle.Bundle, str]:
+        """The current change set, captured from the live sandbox."""
+        b = self.session._capture_from(self.sb)
+        self.session._record_review(b)
+        return b, bundle.render_diff(b.dir, b.manifest)
+
+    def apply(self, digest: str, approver: str) -> dict:
+        """Apply exactly change set ``digest`` on behalf of ``approver``, who must hold ``apply``. Closes the session;
+        its staged tree is removed when the sandbox ends."""
+        self.authority.require(approver, "apply")
+        result = self.session._apply_bundle(self.session._capture_from(self.sb), digest, approver)
+        self.session._set_state("applied", remove_staged=False)
+        return result
+
     def changes(self) -> tuple[list[tuple[str, str]], str | None]:
         """The staged changes so far, read from the frozen sandbox (or the capture error)."""
         ws = GitWorkspace.open(self.session.workspace)
@@ -236,21 +254,28 @@ class Session:
     def live(self, profile: Profile, authority: Authority):
         """Run commands in one sandbox with an egress proxy, holding the session lock throughout."""
         self._require_open()
-        with self._locked(), self._sandbox(profile) as sb:
-            lv = Live(self, sb, authority, profile)
+        with self._locked():
             try:
-                yield lv
+                with self._sandbox(profile) as sb:
+                    lv = Live(self, sb, authority, profile)
+                    try:
+                        yield lv
+                    finally:
+                        lv.proxy.close()
             finally:
-                lv.proxy.close()
+                if self.state != "open":                 # applied or discarded while live
+                    force_rmtree(self.dir / "upper")
+                    force_rmtree(self.dir / "work")
 
-    def _set_state(self, state: str) -> None:
+    def _set_state(self, state: str, remove_staged: bool = True) -> None:
         self.meta["state"] = state
         (self.dir / "session.json").write_text(json.dumps(self.meta, indent=2) + "\n")
         idx = self.root() / "workspaces" / f"{_key(self.workspace)}.json"
         if idx.exists() and json.loads(idx.read_text()).get("open") == self.id:
             idx.unlink()
-        force_rmtree(self.dir / "upper")
-        force_rmtree(self.dir / "work")
+        if remove_staged:
+            force_rmtree(self.dir / "upper")
+            force_rmtree(self.dir / "work")
 
     # ------------------------------------------------------------------ operations
     def exec(self, command: str, profile: Profile, net: list[str] = (), cancel=None) -> ExecOutcome:
@@ -263,23 +288,21 @@ class Session:
                 grant = authority.decide(req, operator(), True, "once", "granted on the command line")
             return lv.run(command, grant=grant, cancel=cancel)
 
-    def capture(self, profile: Profile | None = None) -> bundle.Bundle:
-        """Build the change set for the current staged state (stored under bundles/<digest>)."""
-        self._require_open()
+    def _capture_from(self, sb: StagedSandbox) -> bundle.Bundle:
+        """Build the change set from a running sandbox's frozen view; stored under bundles/<digest>."""
         ws = GitWorkspace.open(self.workspace)
         bundles = self.dir / "bundles"
         bundles.mkdir(exist_ok=True)
         tmp = bundles / f".building-{secrets.token_hex(4)}"
-        with self._sandbox(profile or Profile()) as sb:
-            sb.freeze()
-            try:
-                final = manifest(sb.merged, in_scope=ws.in_scope, prune=ws.prune)
-                b = bundle.build(tmp, self.base(), final, workspace=self.workspace, final_root=sb.merged)
-            except BaseException:
-                force_rmtree(tmp)
-                raise
-            finally:
-                sb.thaw()
+        sb.freeze()
+        try:
+            final = manifest(sb.merged, in_scope=ws.in_scope, prune=ws.prune)
+            b = bundle.build(tmp, self.base(), final, workspace=self.workspace, final_root=sb.merged)
+        except BaseException:
+            force_rmtree(tmp)
+            raise
+        finally:
+            sb.thaw()
         dest = bundles / b.digest
         if dest.exists():
             force_rmtree(tmp)
@@ -287,13 +310,36 @@ class Session:
             tmp.rename(dest)
         return bundle.Bundle(dest, b.digest, b.manifest, b.dropped)
 
+    def capture(self, profile: Profile | None = None) -> bundle.Bundle:
+        """Build the change set for the current staged state, in a fresh sandbox."""
+        self._require_open()
+        with self._sandbox(profile or Profile()) as sb:
+            return self._capture_from(sb)
+
+    def _record_review(self, b: bundle.Bundle) -> None:
+        self.journal.append("changes.reviewed", digest=b.digest, ops=[[o["op"], o["path"]] for o in b.manifest["ops"]],
+                            dropped=b.dropped)
+
+    def _apply_bundle(self, current: bundle.Bundle, digest: str, approver: str) -> dict:
+        if not current.manifest["ops"]:
+            raise SessionError("there are no staged changes to apply")
+        if not current.digest.startswith(digest) or len(digest) < 12:
+            raise SessionError(f"the staged changes are change set {current.digest[:16]}, not {digest[:16]}: "
+                               "they changed after review; run `allium diff` again")
+        try:
+            result = bundle.apply(current.dir, self.workspace, current.digest)
+        except bundle.BundleError as e:
+            self.journal.append("changes.apply_refused", digest=current.digest, reason=str(e))
+            raise
+        self.journal.append("changes.applied", digest=current.digest, applied_by=approver,
+                            ops=[[o["op"], o["path"]] for o in current.manifest["ops"]])
+        return {**result, "digest": current.digest}
+
     def review(self) -> tuple[bundle.Bundle, str]:
         with self._locked():
             b = self.capture()
-        text = bundle.render_diff(b.dir, b.manifest)
-        self.journal.append("changes.reviewed", digest=b.digest, ops=[[o["op"], o["path"]] for o in b.manifest["ops"]],
-                            dropped=b.dropped)
-        return b, text
+        self._record_review(b)
+        return b, bundle.render_diff(b.dir, b.manifest)
 
     def apply(self, digest: str, approver: str | None = None, authority: Authority | None = None) -> dict:
         """Apply exactly the reviewed change set ``digest`` to the real workspace, then close the session.
@@ -302,21 +348,9 @@ class Session:
         approver = approver or operator()
         (authority or self.authority()).require(approver, "apply")
         with self._locked():
-            current = self.capture()
-            if not current.manifest["ops"]:
-                raise SessionError("there are no staged changes to apply")
-            if not current.digest.startswith(digest) or len(digest) < 12:
-                raise SessionError(f"the staged changes are change set {current.digest[:16]}, not {digest[:16]}: "
-                                   "they changed after review; run `allium diff` again")
-            try:
-                result = bundle.apply(current.dir, self.workspace, current.digest)
-            except bundle.BundleError as e:
-                self.journal.append("changes.apply_refused", digest=current.digest, reason=str(e))
-                raise
-            self.journal.append("changes.applied", digest=current.digest, applied_by=approver,
-                                ops=[[o["op"], o["path"]] for o in current.manifest["ops"]])
+            result = self._apply_bundle(self.capture(), digest, approver)
             self._set_state("applied")
-        return {**result, "digest": current.digest}
+        return result
 
     def discard(self) -> None:
         with self._locked():

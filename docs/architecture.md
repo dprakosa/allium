@@ -24,6 +24,7 @@
 |---|---|
 | `allium/cli.py` | The `allium` command: `run`, `exec`, `diff`, `apply`, `discard`, `log`, `doctor` |
 | `allium/run.py` | A local run: the agent loop in a worker thread, approvals to the operator, interrupt and resume |
+| `allium/hosting.py` | A served session: the worker on ConnectOnion's `host()`, participant ownership, the apply request |
 | `allium/agent.py` | The worker: a ConnectOnion `Agent` with `shell` and `read_file`, the system prompt, the tool-call journal plugin |
 | `allium/authz.py` | Capabilities (`net:HOST[:PORT]`, `apply`), participants and their grants, requests and decisions |
 | `allium/proxy.py` | The egress proxy and its host and address rules |
@@ -67,6 +68,15 @@ Ctrl-C interrupts the turn: a running command's cgroup scope is killed, and an u
 operator can then resume with guidance. The run ends with the changes staged, and a terminal offers diff, apply,
 keep or discard.
 
+## Served sessions
+
+`allium serve` hosts the worker with ConnectOnion's `host()`. Only the addresses of configured participants can
+connect (`trust="strict"`). The first participant to send a task owns the session. It receives the worker's
+capability requests and, after each turn, a request to apply the staged change set. Every answer is checked against
+that participant's grant. Without `apply`, the attempt is refused and recorded, and the change set stays staged.
+When serving stops, the operator can review and apply it. `examples/supervisor.py` is a complete supervising
+participant.
+
 ## Capabilities and grants
 
 | Capability | Meaning |
@@ -75,8 +85,8 @@ keep or discard.
 | `net:HOST:PORT` | outbound access to one port |
 | `apply` | materialise a reviewed change bundle in the real workspace |
 
-A participant has an identity (`local:<user>` for the operator at the terminal), the capability patterns it may
-grant (`net:*.domain` matches subdomains), the widest scope it may give and how long session grants last. The local
+A participant has an identity (`local:<user>` for the operator at the terminal, `co:<address>` for a ConnectOnion
+participant), the capability patterns it may grant (`net:*.domain` matches subdomains), the widest scope it may give and how long session grants last. The local
 operator holds `*`. Every request and decision, including refusals ("identity is not authority: … may not grant
 …"), is journalled.
 
@@ -85,23 +95,16 @@ operator holds `*`. Every request and decision, including refusals ("identity is
 `allium log` lists a workspace's sessions, or shows one session's journal. `allium log --verify` checks the hash chain
 (optionally against a head hash recorded elsewhere, `--expect-head`) and re-hashes every stored bundle. Record kinds
 include `session.open`, `run.start`, `turn.start`/`turn.end`, `agent.tool_call`, `exec`, `capability.requested`,
-`capability.decided`, `capability.refused`, `net.connection`, `net.refused`, `interrupt`, `changes.reviewed`,
-`changes.applied` and `session.discarded`.
+`capability.decided`, `capability.refused`, `net.connection`, `net.refused`, `interrupt`, `participant.joined`,
+`host.start`, `changes.reviewed`, `changes.applied` and `session.discarded`.
 
 ## Configuration and state
 
 | Path | Holds |
 |---|---|
-| `~/.config/allium/config.toml` | toolchain shares (`ro`, `path`), variables, resource limits |
+| `~/.config/allium/config.toml` | toolchain shares (`ro`, `path`), variables, resource limits, participants |
+| `$XDG_DATA_HOME/allium/host/` | the ConnectOnion host key used by `allium serve` |
 | `$XDG_STATE_HOME/allium/` | sessions, staged trees, change bundles, journals |
 | `$XDG_RUNTIME_DIR/allium/` | per-sandbox scratch (tmpfs), removed at teardown |
 
 None of these are inside a workspace or visible inside a sandbox.
-
-## Roadmap
-
-- **Remote participants.** Serve a session with ConnectOnion's `host()` so other people and agents can take part
-  with `connect()`: a supervising agent approves requests within its locally configured grant (it cannot `apply`
-  unless granted), and the human keeps final authority. Authorisation already models participants and grants; the
-  remaining work is the hosted session and mapping authenticated ConnectOnion addresses to participants.
-- A demo repository with a failing test and a missing dependency, showing the whole workflow.

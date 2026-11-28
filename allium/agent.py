@@ -85,8 +85,18 @@ def _cancel_fn(agent) -> Callable[[], bool] | None:
 
 
 def approver_of(agent) -> str | None:
-    """The identity answering this turn's requests, as authenticated by the session (never claimed by the agent)."""
-    return ((getattr(agent, "current_session", None) or {}).get("requester") or {}).get("participant")
+    """The identity answering this turn's requests (see ``identity_of``)."""
+    return identity_of(getattr(agent, "current_session", None) or {})
+
+
+def identity_of(session: dict) -> str | None:
+    """The identity a session authenticated, never one the agent claims: the local operator for `allium run`, or
+    the ConnectOnion address ConnectOnion verified for a served session (``co:0x…``)."""
+    req = session.get("requester") or {}
+    if req.get("participant"):
+        return req["participant"]
+    addr = str(req.get("address") or "").lower()
+    return f"co:{addr}" if addr.startswith("0x") else None
 
 
 def build_tools(live: Live, authority: Authority) -> list:

@@ -1,6 +1,7 @@
 """`allium` command line.
 
     allium run [-C DIR] [--model M] [--net HOST] TASK     the worker agent does TASK; changes stay staged
+    allium serve [-C DIR] [--port N] [--relay]           remote ConnectOnion participants drive the worker
     allium exec [-C DIR] [--net HOST] [--ro PATH] [--path DIR] [--env K=V] [--timeout S] [--memory M] -- CMD...
     allium diff [-C DIR]                  review the staged change set (prints its digest)
     allium apply DIGEST [-C DIR]          apply exactly that reviewed change set to the workspace
@@ -198,6 +199,41 @@ def _cmd_run(a) -> int:
     return 1 if r.error else 0
 
 
+def _cmd_serve(a) -> int:
+    from .agent import make_llm
+    from .hosting import serve
+    from .profile import load_participants
+
+    participants = load_participants()
+    profile = _profile(a)
+    llm = make_llm(a.model)
+
+    def ready(info: dict) -> None:
+        print(f"Allium host {info['address']} on port {info['port']} (session {info['session']})", file=sys.stderr)
+        for p in participants:
+            grants = ", ".join(p.may_grant) or "nothing"
+            print(f"  participant {p.name or p.id}: {p.id.removeprefix('co:')[:18]}…  may grant: {grants}"
+                  f"{'' if 'apply' in p.may_grant else '  (cannot apply)'}", file=sys.stderr)
+        for w in info["warnings"]:
+            print(f"allium: note: {w} looks like a secret and is readable inside the sandbox", file=sys.stderr)
+        print("Ctrl-C stops serving; staged changes are then yours to review.", file=sys.stderr)
+
+    session = serve(_workspace(a), llm, profile, participants, port=a.port, relay=a.relay, on_ready=ready)
+    if session.state != "open":
+        print(f"allium: session {session.id} is {session.state}", file=sys.stderr)
+        return 0
+    try:
+        b, _ = session.review()
+    except AlliumError as e:
+        print(f"allium: the staged changes cannot be captured: {e}", file=sys.stderr)
+        return 1
+    if not b.manifest["ops"]:
+        print("allium: no staged changes", file=sys.stderr)
+        return 0
+    print(f"allium: {len(b.manifest['ops'])} staged change(s), change set {b.digest[:16]}", file=sys.stderr)
+    return _review_and_apply(session) if sys.stdin.isatty() else 0
+
+
 def _review_and_apply(session) -> int:
     while True:
         choice = input("[d]iff  [a]pply  [k]eep staged  [x] discard? ").strip().lower()[:1]
@@ -327,6 +363,18 @@ def build_parser() -> argparse.ArgumentParser:
                      ("--timeout", dict(type=float)), ("--memory", dict())):
         rn.add_argument(flag, **kw)
     rn.set_defaults(fn=_cmd_run)
+
+    sv = sub.add_parser("serve", help="serve the worker to remote ConnectOnion participants")
+    ws_arg(sv)
+    sv.add_argument("--port", type=int, default=8765)
+    sv.add_argument("--relay", action="store_true", help="announce on ConnectOnion's public relay (publishes the address)")
+    sv.add_argument("--model", default="co/gemini-4-hydrogen", help="ConnectOnion model id for the worker")
+    for flag, kw in (("--ro", dict(action="append", default=[], metavar="PATH")),
+                     ("--path", dict(action="append", default=[], metavar="DIR")),
+                     ("--env", dict(action="append", default=[], metavar="NAME=VALUE")),
+                     ("--timeout", dict(type=float)), ("--memory", dict())):
+        sv.add_argument(flag, **kw)
+    sv.set_defaults(fn=_cmd_serve)
 
     x = sub.add_parser("exec", help="run a command in the staged sandbox; changes stay staged")
     ws_arg(x)

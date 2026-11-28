@@ -28,7 +28,18 @@ compliance: the wire format, transport and security profile are ConnectOnion's.
 | resume | a follow-up `INPUT` in the live session | continue in the same sandbox and staged workspace |
 | output | `OUTPUT` | the agent's report and the staged change summary |
 
-A local `allium run` uses this model in-process. The worker's tools emit `approval_needed` on the agent's IO
-(ConnectOnion's `WebSocketIO`), and the terminal answers with the same reply shape a remote participant's
-`APPROVAL_RESPONSE` has. Remote participants will use the same path through `host()` and `connect()`; see the
-roadmap in [architecture.md](architecture.md#roadmap).
+`allium run` uses this model in-process: the worker's tools emit `approval_needed` on the agent's IO (ConnectOnion's
+`WebSocketIO`), and the terminal answers with the same reply a remote `APPROVAL_RESPONSE` carries. `allium serve`
+uses the same path over `host()`, and participants join with `connect()`.
+
+## Serving sessions
+
+- Participants are configured by address with a grant. ConnectOnion admits only those addresses
+  (`trust="strict"`) and authenticates every frame. Allium maps the authenticated address to the participant
+  (`co:<address>`) and checks its grant for each request and each attempt to apply.
+- Only the agent conversation is served. ConnectOnion's REM pages are off (`rem: false`), no message channels are
+  answered, the relay is used only with `--relay`, and participants cannot execute tools directly.
+- `host()` normally refreshes a command block in `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`; Allium turns that
+  off while serving.
+- Approvals carry the participant's authenticated identity, not a signature of its own, so the journal records the
+  address ConnectOnion verified.

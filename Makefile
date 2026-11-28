@@ -15,7 +15,7 @@ test:
 	$(VENV)/bin/pytest -q
 
 lint:
-	$(VENV)/bin/ruff check allium tests
+	$(VENV)/bin/ruff check allium tests examples
 
 ## Remove what crashed runs left behind.
 clean:

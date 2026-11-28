@@ -38,7 +38,7 @@ inside the sandbox.
 | Resources | Each session gets a cgroup v2 slice. The memory budget defaults to half of physical RAM, with no swap; there is a task limit of 4096 and a per-command timeout. Background processes never outlive the session. OOM kills are reported with the limit that caused them. |
 | Workspace | An overlay: the real tree is the read-only lower layer, so every write is staged. |
 | Persistent changes | Only an exact, digest-bound change bundle can be applied (see below). `.git/` is never written. |
-| Authority | A capability takes effect only if the approver's local grant covers it. The local operator holds every capability, including `apply`. |
+| Authority | A capability takes effect only if the approver's local grant covers it. The local operator holds every capability, including `apply`. Remote participants (`allium serve`) are admitted only by configured ConnectOnion address and hold only their configured grant; the first to send a task owns the session. |
 | Journal | Every command, capability request, decision, network connection or refusal, review and applied change is appended to a hash-chained journal outside the sandbox. |
 
 ### The egress proxy
