@@ -5,13 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "shellguard"
 version = "0.1.0"
-description = "A sandboxed troubleshooting agent built on ConnectOnion"
+description = "Bounded autonomy for agents with a shell: a staged, kernel-enforced workspace sandbox"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "Danar Prakosa" }]
-keywords = ["ai-agents", "sandbox", "bubblewrap", "seccomp", "connectonion", "nginx", "ops"]
+keywords = ["ai-agents", "sandbox", "bubblewrap", "seccomp", "connectonion", "git", "security"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
@@ -45,16 +45,11 @@ shellguard = "shellguard.cli:main"
 [tool.setuptools.packages.find]
 include = ["shellguard*"]
 
-[tool.setuptools.package-data]
-shellguard = ["scenarios/**/*"]
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
-  "sandbox: needs bubblewrap, a systemd user session with delegated cgroups (legacy v0.1 tests also need `shellguard setup`)",
-  "live: calls a real model; opt-in with `pytest -m live`",
+  "sandbox: needs bubblewrap and a systemd user session with delegated cgroups (see `shellguard doctor`)",
 ]
-addopts = "-m 'not live'"
 
 [tool.ruff]
 line-length = 120

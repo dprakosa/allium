@@ -34,6 +34,14 @@ own workspace; see `docs/design.md`. The v0.1 study is preserved at the tag `v0.
 
 ### Removed
 
+- The v0.1 nginx troubleshooting stack, which the staged workspace sandbox replaces: the broker process and its
+  service operations, the scenarios and their Alpine image (`shellguard setup`), the bashlex policy check, the
+  strace denial tracer, independent nginx verification, the v0.1 agent, supervisor and served-session commands
+  (`investigate`, `serve`, `ask`, `approve`, `deny`, `interrupt`, `resume`, `requests`, `result`, `events`,
+  `status`, `supervise`, `keys`, `cleanup`), and their tests. The agent loop, capability grants and remote
+  participants are rebuilt on the new core in the next phases. Everything remains at the tag `v0.1-study`.
+- `SANDBOX.md` (the v0.1 controls; the current model is in `docs/design.md`), the v0.1 demo recording and the P1a
+  spike code (preserved at `6e923ed`). `OIP-NOTES.md` moved to `docs/oip.md`, trimmed to what still applies.
 - `shellguard sandbox-exec` (replaced by `shellguard exec`).
 - The explained-denials experiment: `shellguard experiment`, `shellguard/experiment/`, the A/B
   `--condition` switch, `--restrict-status`, the published `results/` (summarised in

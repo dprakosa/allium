@@ -1,54 +1,27 @@
-# OIP-0001 on ConnectOnion: implementation notes from ShellGuard
+# ShellGuard, ConnectOnion and OIP-0001
 
-These are notes from running both flows that
-[OIP-0001](https://open-interaction-protocol.vercel.app/proposal) (Draft,
-2026-09-01) asks to see demonstrated, on ConnectOnion's own stack:
-* **Human–Agent:** an operator at the CLI.
-* **Agent–Agent:** a supervisor ConnectOnion agent delegating to and
-  reviewing another.
+ShellGuard's supervision interface follows the
+[OIP-0001](https://open-interaction-protocol.vercel.app/proposal) (Draft, 2026-09-01) interaction model: requests,
+responses, approvals, events, interruption, resumption and results. It is carried over ConnectOnion's own protocol,
+`oip/0.1`. ShellGuard does not claim full OIP-0001 compliance: the wire format, transport and security profile are
+ConnectOnion's.
 
-The setting is ShellGuard: a ConnectOnion agent that repairs a broken nginx
-inside a bubblewrap sandbox. It is served with `connectonion.host()` and
-reached with `connectonion.connect()`. Every message on the wire is
-ConnectOnion's `oip/0.1`.
+The division of labour:
+* **ConnectOnion** establishes *who* is participating: address keys, signed frames, `trust="strict"` with a
+  whitelist, sessions, and the request/response, approval, interrupt and resume interaction.
+* **ShellGuard** decides *what that participant may cause*: local grants, enforced at the effect, whatever a
+  participant claims. Identity answers who; ShellGuard's local policy answers what they are authorised to cause.
 
-Two of the proposal's acceptance criteria are addressed directly:
-* "ConnectOnion's current messages are mapped to the proposed lifecycle"
-  (section 2);
-* "at least one Human–Agent and one Agent–Agent flow are demonstrated"
-  (section 3; `tests/test_hosted.py`).
-
-What `oip/0.1` cannot express is reported as a gap with a suggestion. None
-of it is patched with an invented wire format.
+How this maps onto the design (P2 and P3 of [`docs/design.md`](design.md)) is in section 3. Sections 2, 4 and 5 are
+observations from integrating ConnectOnion 1.9.6 in ShellGuard v0.1 (preserved at the tag `v0.1-study`), where both
+OIP-0001 flows (Human–Agent and Agent–Agent) ran on unmodified ConnectOnion. What `oip/0.1` cannot express is
+reported as a gap with a suggestion, never patched with an invented wire format.
 
 Sources:
 * **OIP-0001:** the raw markdown at `/rfcs/0001-open-interaction-protocol.md`.
-* **ConnectOnion:** connectonion **1.9.6** (PyPI) source, cited by file and
-  line.
+* **ConnectOnion:** connectonion **1.9.6** (PyPI) source, cited by file and line.
 
 ---
-
-## 1. Summary
-
-* **The nine operations covered both flows** on unmodified ConnectOnion
-  1.9.6: approval, denial, interrupt and resume, with no tenth operation.
-* **`oip/0.1` already realises the lifecycle.** It cannot express four
-  things: turn identity, per-event sequence numbers, resume beyond the
-  running turn, and an interruption distinguishable from success (section 2).
-* **"Identity is not authority" held up best in practice**, and ConnectOnion
-  enforces the identity half well:
-  * signed CONNECT, INPUT and APPROVAL_RESPONSE frames;
-  * `trust="strict"` plus a whitelist refusing unknown keys at CONNECT;
-  * only the session owner may answer a request.
-
-  ShellGuard adds the authority half at the side effect. Its broker accepts
-  an approval only if the session host attests it and the approver's own
-  grant covers the operation. A test has the supervisor agent approve a
-  `stop_service` outside its grant; the broker refuses with an explanation
-  (section 4).
-* **Integration friction met in practice is in section 5:** local `connect()`
-  without the relay, re-attaching to a session from another process, deny
-  reasons dropped by the client, and approvals with no approver signature.
 
 ## 2. ConnectOnion `oip/0.1` → OIP-0001
 
@@ -88,43 +61,28 @@ change what clients can rely on: turn ids, seq, resume scope and the
 interrupt outcome. That argues for a new version string, which the proposal
 already prefers to silently redefining `0.1`.
 
-## 3. The two flows, as run
+## 3. How ShellGuard uses the interaction model
 
-**Human–Agent.** `shellguard investigate` and the non-interactive forms
-(`ask`/`approve`/`deny`/`interrupt`/`resume`):
-1. The operator's `RemoteAgent` sends INPUT.
-2. The host streams events.
-3. ShellGuard's tool raises `approval_needed` with `tool`, `arguments`,
-   `summary`, `rationale` and `diff`.
-4. The operator answers, interactively through `on_approval` or later
-   through `respond_to_approval()` after `input()` raised
-   `ApprovalPendingError`.
-5. OUTPUT carries the agent's report and ShellGuard's verification.
+| OIP-0001 | ConnectOnion | ShellGuard meaning |
+|---|---|---|
+| request | `approval_needed` | a capability request (e.g. outbound access to `pypi.org` for one execution), or a request to apply an exact change bundle (its digest and diff) |
+| respond | `APPROVAL_RESPONSE` with `scope: once\|session` | the participant's decision; ShellGuard then checks that participant's **local grant** before anything takes effect |
+| event | trace events | commands, refusals and decisions as they happen |
+| interrupt | `INTERRUPT` | stop the running command (its cgroup scope is killed) |
+| resume | a follow-up `INPUT` in the live session | continue in the same sandbox and staged workspace (no durable resume across restarts) |
+| output | `OUTPUT` | the agent's report, the staged change summary, the bundle digest and the journal head hash |
 
-Ctrl-C calls `RemoteAgent.stop()` (INTERRUPT); the sandboxed command is
-killed within about 0.2 s. Resume is another INPUT in the same session.
-
-**Agent–Agent.** `shellguard supervise`:
-1. The supervisor is a ConnectOnion `Agent` whose tool `delegate_to_shellguard`
-   calls `connect(shellguard).input(task, on_approval=review)`.
-2. The supervisor owns that session, so ShellGuard's approval requests come
-   to it.
-3. Its reviewer (rules, or a second ConnectOnion agent) answers each one.
-
-Both flows are tested end to end against a real `host()` process
-(`tests/test_hosted.py`).
-
-## 4. Identity is not authority: where each half is enforced
+**Identity is not authority, enforced in two places:**
 
 | Point | Check | Whose |
 |---|---|---|
-| CONNECT | signature valid; key on the whitelist (`trust="strict"`), otherwise "forbidden: Denied by fast rules" | ConnectOnion |
-| INPUT / APPROVAL_RESPONSE | signed by the connection's key; an answer only from the session owner, and only to the pending `request_id` | ConnectOnion |
-| side effect (broker) | approval attested by the trusted session host; bound to the op, the exact arguments, a single use and an expiry; **the approver's grant covers the op** | ShellGuard |
+| CONNECT | signature valid; key on the whitelist (`trust="strict"`), otherwise refused | ConnectOnion |
+| INPUT / APPROVAL_RESPONSE | signed by the connection's key; an answer only from the session owner, only to the pending `request_id` | ConnectOnion |
+| the effect (a capability taking effect, a bundle being applied) | the approver's local grant covers that capability, with its scope and expiry; `apply` is bound to the exact bundle digest | ShellGuard, in the same process that enforces the effect |
 
-Each broker refusal is an explained denial. For example, "the approver's
-identity is authenticated, but identity is not authority: this identity is
-not authorised to approve stop_service".
+v0.1 used a separate same-uid broker process and a host-signed attestation to carry approvals to it. That was not a
+real privilege boundary, so the redesign checks grants in the process that enforces the effect and records the
+authenticated approver identity in the journal (see 5.4).
 
 ## 5. Friction met in practice (suggestions for ConnectOnion)
 
@@ -132,16 +90,16 @@ not authorised to approve stop_service".
 `RemoteAgent` resolves direct endpoints only through the relay registry
 (`network/connect.py`, `_ways_to_reach`, `_try_resolve_endpoint`). A host
 served with `relay_url=None` can't be reached without setting the private
-`_resolved_endpoint`. ShellGuard does that, and points the relay fallback at
-a closed local port so nothing leaves the machine.
+`_resolved_endpoint`. ShellGuard v0.1 did that, and pointed the relay fallback
+at a closed local port so nothing left the machine.
 **Suggestion:** accept a direct `ws://` URL, e.g. `connect(address, url=...)`.
 
 ### 5.2 Re-attaching to a session from another process
 `respond_to_approval()` and `stop()` are designed for a turn "an earlier call
 left running on the Host". But a new `RemoteAgent` can't be told the session
 id or the pending request except through private attributes (`_session_id`,
-`_pending_request`, `_last_event_id`). ShellGuard persists them after each
-call.
+`_pending_request`, `_last_event_id`). ShellGuard v0.1 persisted them after
+each call.
 **Suggestion:** public `RemoteAgent.attach(session_id, pending=None)`, or
 constructor arguments for these.
 
@@ -154,17 +112,14 @@ port 8080" arrives as a bare "no".
 **Suggestion:** forward `mode`/`feedback` from `on_approval`'s dict, and add
 a `feedback` parameter to `respond_to_approval()`.
 
-### 5.4 Approvals bound to a side effect performed elsewhere
+### 5.4 Approvals carry no approver signature of their own
 `APPROVAL_RESPONSE` is authenticated as a command from the session owner,
-but it carries no statement of its own that a downstream enforcer could
-verify. ShellGuard's broker is a separate process. So the session host
-signs an attestation with its ConnectOnion key:
-
-> the authenticated owner X approved op O with arguments whose SHA-256 is H;
-> request R; expires at T
-
-The broker verifies that the attester is trusted and, separately, that X's
-grant covers O.
+but it carries no statement of its own that anyone else could verify later.
+ShellGuard's journal therefore records the identity the host authenticated,
+not a signature by the approver. (v0.1 worked around this with a host-signed
+attestation for a separate broker process; the redesign drops that, since the
+broker was not a real boundary.) An approver-signed response would let the
+journal hold non-repudiable approvals.
 **Suggestion for OIP-0001:** "approval … must be explicit and scoped to the
 request it answers" could add that an approval should be verifiable by
 whichever component performs the side effect, either signed by the approver
@@ -178,8 +133,8 @@ or attested by the host.
   directories exist (`cli/commands/agent_index.py`, called from
   `server.py:1289`). On this machine the first `host()` start would have
   added the block to the operator's personal Claude Code and Codex
-  instructions. `shellguard serve` turns that one step off
-  (`hosting._keep_home_instruction_files_untouched`), and a test checks it.
+  instructions. ShellGuard v0.1 turned that one step off by replacing
+  `agent_index.refresh` before calling `host()`; P3 needs the same.
   **Suggestion:** make it opt-in for `host()`. It belongs to
   `co init`/`co skills index`, not to serving an agent.
 * **`tool_approval` couldn't be reused for argument-bound approvals.** It
@@ -188,7 +143,7 @@ or attested by the host.
   it unchanged. `shell_approval` is TTY-only (`tui.pick`) and never consults
   `agent.io`.
 * **`bash_parser._extract_subcommands` drops redirections**, so `echo x >
-  /etc/nginx/nginx.conf` looks like `echo`.
+  config.yaml` looks like a plain `echo`.
 * **`address.load` returns `None`** for a missing key, a corrupt key and
   missing PyNaCl alike.
 

@@ -5,16 +5,10 @@ Python bindings, against the system's ``libseccomp.so.2``. libseccomp does
 the error-prone parts: architecture checks, rejecting the x32 syscall ABI,
 and resolving syscall names to numbers.
 
-Two profiles:
-
-* ``service``: exported as raw BPF for ``bwrap --seccomp`` and applied to the
-  target environment's init and nginx. It blocks kernel attack surface a web
-  server never needs: mount, namespaces, ptrace, bpf, keyrings, modules and
-  io_uring.
-* ``agent``: loaded by ``launch.py`` for every command the agent runs. It is
-  everything in ``service`` **plus** every signal-sending syscall, so the agent
-  can *see* nginx (``ps``) but cannot kill or reload it. Service control is
-  privileged and only the broker does it.
+One profile, ``sandbox``: exported as raw BPF for ``bwrap --seccomp`` (the sandbox's init) and loaded by
+``launch.py`` for every command. It blocks kernel attack surface ordinary development work never needs: mount,
+namespaces, ptrace and cross-process memory access, bpf, keyrings, modules, io_uring, kexec and reboot. Signals are
+allowed, because the sandbox's PID namespace confines them to its own processes.
 
 ``clone`` is refused (EPERM) when any ``CLONE_NEW*`` flag is set. ``clone3``
 gets ENOSYS because seccomp cannot inspect its flags; libc then falls back to
@@ -49,13 +43,9 @@ COMMON_DENY = (
     "kexec_load", "kexec_file_load", "init_module", "finit_module",
     "delete_module", "reboot", "swapon", "swapoff", "acct",
 )
-SIGNAL_DENY = ("kill", "tkill", "tgkill", "pidfd_send_signal")
 
-PROFILES = {
-    "sandbox": COMMON_DENY,              # the workspace sandbox: its one profile (signals stay inside its PID ns)
-    "service": COMMON_DENY,              # legacy v0.1 nginx machine
-    "agent": COMMON_DENY + SIGNAL_DENY,  # legacy v0.1 agent commands
-}
+# One profile. Signals are allowed: the sandbox's PID namespace already confines them to its own processes.
+PROFILES = {"sandbox": COMMON_DENY}
 
 
 def build_filter(profile: str) -> sc.SyscallFilter:

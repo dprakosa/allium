@@ -2,314 +2,125 @@
 
 # ShellGuard
 
-**A sandboxed troubleshooting agent built on [ConnectOnion](https://github.com/openonion/connectonion).**
-It diagnoses and repairs a broken Linux service inside a real OS sandbox, and
-asks a human or another agent before changing anything.
+**Bounded autonomy for agents with a shell.**
 
 [![CI](https://github.com/dprakosa/ShellGuard/actions/workflows/ci.yml/badge.svg)](https://github.com/dprakosa/ShellGuard/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
 ![Platform](https://img.shields.io/badge/platform-Linux%20x86__64-lightgrey)
-![Built with ConnectOnion](https://img.shields.io/badge/built%20with-ConnectOnion-6f42c1)
 ![License](https://img.shields.io/badge/license-Apache--2.0-green)
-[![Demo on asciinema](https://img.shields.io/badge/demo-asciinema-d40000)](https://asciinema.org/a/MenscTVJNVFM8WHh)
-
-[Quick start](#quick-start) · [Usage](#usage) · [How it works](#how-it-works) · [Sandbox](SANDBOX.md) · [OIP notes](OIP-NOTES.md)
 
 </div>
 
----
+An autonomous agent can do useful shell work only if it can run real commands. Giving it a shell usually means
+giving it all of your authority: your SSH keys and tokens, the rest of your disk, the network, and every file it can
+write. ShellGuard separates the two.
 
-> **Redesign in progress.** ShellGuard is being reworked into a policy-enforced shell runtime that lets agents work
-> on *your* workspace: staged changes, proxy-mediated network grants, and delegable authority for external
-> participants. [`docs/design.md`](docs/design.md) has the target design. This README still describes the current
-> v0.1 implementation; the v0.1 study is preserved at the tag `v0.1-study`.
->
-> Already usable: the staged workspace sandbox, on any ordinary Git repository:
->
-> ```bash
-> shellguard doctor                         # prerequisites
-> shellguard exec -- make test              # runs sandboxed; every change stays staged
-> shellguard diff                           # review the staged change set and its digest
-> shellguard apply 3f9c2a1b7e04d6a8         # apply exactly that change set (or: shellguard discard)
-> shellguard log --verify                   # the session's hash-chained journal
-> ```
+- **The agent works autonomously** inside a kernel-enforced sandbox over a *staged* copy of your Git workspace.
+  Ordinary work inside that boundary needs no approval.
+- **Your credentials and host state are out of reach.** The sandbox sees an allowlisted view of the host, an empty
+  home directory, no network, and an environment constructed from scratch.
+- **Nothing persists until you say so.** Every change stays staged. You review the exact change set and apply it,
+  bound to its digest, or discard it.
+- **Everything is on the record.** Commands, reviews and applied changes go into a hash-chained journal.
 
-ShellGuard is given a task like *"Why is nginx down on web01? Fix it."* It
-investigates with ordinary shell commands. Every command runs inside a
-bubblewrap sandbox enforced by the kernel. When it has found the problem, it
-proposes a fix. The fix is applied only after the session owner approves it,
-and only by a separate broker process. An independent check then decides
-whether the problem is actually solved.
+Next ([design](docs/design.md)): the agent loop and remote participants on
+[ConnectOnion](https://github.com/openonion/connectonion), capability grants such as outbound access to PyPI that a
+supervising agent may approve only within its locally configured grant, and a human who keeps final authority over
+what is applied. *Identity answers who a participant is; ShellGuard's local policy answers what that participant is
+authorised to cause.*
 
-The agent is served with ConnectOnion's `host()`, and people and other
-agents reach it with `connectonion.connect()`. Approvals, interrupts and
-resumes all travel over ConnectOnion's own signed protocol.
+## Status
 
-<p align="center">
-  <img src="docs/shellguard-demo.svg" alt="ShellGuard fixing a port conflict on web01: investigation, two approvals, verified fix" width="100%">
-</p>
-
-A live run with `co/gemini-4-hydrogen`. The agent finds a forgotten service
-holding port 80, asks twice for approval, and the fix is independently
-verified. [Open in the asciinema player](https://asciinema.org/a/MenscTVJNVFM8WHh), or
-run `asciinema play docs/shellguard-demo.cast`.
-
-<details>
-<summary>Transcript excerpt</summary>
-
-```text
-$ shellguard investigate --scenario port_conflict
-→ service_status
-→ read_file /sg/legacy/nginx.conf
-→ read_file /etc/nginx/nginx.conf
-…
-→ shell ls -la /sg/services.d && cat /sg/services.d/* 2>/dev/null
-→ shell ls -la /srv/www && cat /srv/www/health 2>/dev/null; nginx -t
-…
-========================================================================
-APPROVAL REQUEST req_0095e4d8c532: stop_service legacy-app
-Rationale: legacy-app is an obsolete service holding port 80 and preventing
-the main nginx service from binding to port 80.
-========================================================================
-Approve as operator? [y/N] y
-Reason (optional): legacy-app is deprecated; ok to stop
-…
-APPROVAL REQUEST req_7da0213b2275: reload_nginx nginx
-Approve as operator? [y/N] y
-…
-→ service_status
-→ shell ls -la /sg/services.d && curl -i http://127.0.0.1/ && curl -i http://127.0.0.1/health
-…
-  [pass] nginx_t
-  [pass] nginx_running
-  [pass] health status=200
-Verified: resolved  (audit head 3cff4655013d2850…)
-```
-
-</details>
-
-## Features
-
-- **Kernel-enforced sandbox.** Every agent command runs under:
-  - namespaces (bubblewrap);
-  - a read-only root;
-  - no network beyond its own loopback;
-  - a libseccomp filter;
-  - dropped capabilities;
-  - cgroup v2 limits that bind every child process.
-
-  No secrets are mounted, and nothing outlives its command. See [SANDBOX.md](SANDBOX.md).
-- **Approvals before side effects.** Config changes and service actions go
-  through a broker with an allowlist. The host attests each approval with its
-  ConnectOnion key, and the broker checks both the attestation and the
-  approver's own permissions. *Identity is not authority.*
-- **Denials that explain themselves.** Refusals from the policy check, the
-  kernel or the broker all become one structured record: what was refused,
-  why, what is permitted, and a safe next step.
-- **Human–Agent and Agent–Agent flows.** An operator works a session from the
-  CLI. A supervisor ConnectOnion agent can delegate the same task and review
-  ShellGuard's requests with its own key.
-- **Interrupt and resume.** Ctrl-C (ConnectOnion `INTERRUPT`) kills the running
-  sandboxed command within a second, and the session continues where it left
-  off.
-- **Independent verification and an audit trail.** Success is decided by
-  `nginx -t`, a process check and a health check, never by the agent. Every
-  command, approval, denial and result goes into an append-only, hash-chained
-  log.
-- **Scriptable.** Every step has a non-interactive CLI form with JSON output.
+The sandbox core is implemented on ordinary Git workspaces. The agent loop, capability grants and remote
+participants are the next phases; nothing below claims them.
 
 ## Quick start
 
 **Requirements:**
-- Linux x86_64 with bubblewrap, strace and libseccomp;
+- Linux x86_64 with bubblewrap 0.8+ and libseccomp;
 - a systemd user session with cgroup v2 (`cpu memory pids` delegated);
 - Python 3.12+ and [uv](https://github.com/astral-sh/uv).
 
-Developed on Ubuntu 26.04.
-
 ```bash
 git clone https://github.com/dprakosa/ShellGuard.git && cd ShellGuard
-make setup      # venv, install, pinned Alpine 3.24.4 + nginx image, keys, prerequisite check
+make setup                                  # venv, install, `shellguard doctor`
 ```
 
-To use a real model, authenticate with ConnectOnion once:
+In any ordinary Git repository:
 
 ```bash
-.venv/bin/co auth
-.venv/bin/shellguard investigate --scenario nginx_syntax
+shellguard exec -- make test                # runs sandboxed; every change stays staged
+shellguard exec -- sh -c 'cat ~/.ssh/id_ed25519; curl -sS https://example.com'   # neither works inside
+shellguard diff                             # the staged change set, rendered from the stored bundle, and its digest
+shellguard apply 3f9c2a1b7e04d6a8           # apply exactly that change set (or: shellguard discard)
+shellguard log --verify                     # the session's hash-chained journal, and every stored change set
 ```
 
-If anything is missing, `shellguard doctor` says what and how to fix it.
-ShellGuard never falls back to running commands unsandboxed.
+Changes accumulate across `exec` calls until they are applied or discarded. Paths your `.gitignore` ignores (build
+output, virtualenvs) are never part of a change set.
 
-## Usage
+## What is enforced
 
-### Interactive (Human–Agent)
+| | |
+|---|---|
+| **Host view** | `/usr` read-only, a curated `/etc` (CA certificates, linker and locale files; synthesised `passwd`/`group`/`hosts`), an empty tmpfs `$HOME`, no `/run`, `/var`, `/opt` or other users' homes. Absent, not merely denied. |
+| **Environment** | constructed from scratch: no inherited tokens or API keys, no `LD_PRELOAD`, `PYTHONPATH`, `BASH_ENV` or `GIT_CONFIG_*`. ShellGuard's own helper processes get a constructed environment too. |
+| **Network** | none: the sandbox's own network namespace holds only loopback, with no DNS. Host loopback services are unreachable. |
+| **Processes** | own PID namespace, no capabilities, `NO_NEW_PRIVS`, one seccomp profile (no mount, namespaces, ptrace, bpf, keyrings, modules, io_uring). The agent can manage its own processes; it cannot see or signal yours. |
+| **Resources** | a session budget of half of physical RAM by default (no swap), 4096 tasks, a per-command timeout; background processes never outlive the session. OOM kills are explained. |
+| **Staging** | the workspace is an overlay: writes land in a staged layer. Changes are detected by diffing raw-byte manifests of the frozen sandbox view. Git rules are read as data; no git command runs on the trusted side. |
+| **Apply** | only an exact, digest-bound change bundle; every original is checked first, symlinks are never followed, writes are journalled and rolled back on error. `.git/` is never written. |
 
-```bash
-shellguard investigate --scenario port_conflict
+**Not claimed:** protection against kernel exploits (the kernel is shared), confidentiality of the workspace itself
+(everything readable inside the sandbox can reach the agent's model), or protection against other processes running
+as your user outside the sandbox. Unsupported repository layouts (submodules, linked worktrees, nested repositories,
+sparse checkouts, split index, SHA-256 repositories) are refused rather than handled. The full security model is in
+[`docs/design.md`](docs/design.md#3-security-model).
+
+## Configuration
+
+Only you decide these; nothing in the workspace can change them.
+
+```toml
+# ~/.config/shellguard/config.toml
+[sandbox]
+ro = ["~/.local/share/uv/python", "~/.cargo"]   # read-only shares (toolchains); refused if they hold sockets
+path = ["~/.cargo/bin"]                          # prepended to PATH inside
+[sandbox.env]
+CI = "1"                                         # explicit values only; visible inside
+[limits]
+memory = "50%"                                   # session budget: share of RAM, or e.g. "6G"
+timeout = 600                                    # seconds per command
 ```
 
-This serves the scenario and connects to it as the operator. ShellGuard
-streams its progress and asks you at the terminal before any change.
-Ctrl-C interrupts the agent; you can then resume.
-
-### Serve, then script it
-
-```bash
-shellguard serve --scenario bad_root            # one broken machine, served with ConnectOnion host()
-shellguard ask "web01's health check fails. Fix it." --json   # exit 10 = waiting for approval
-shellguard requests --json
-shellguard approve req_1a2b3c --json            # or: deny
-shellguard result --json                        # the outcome and its verification
-```
-
-| Command | What it does | ConnectOnion frame |
-|---|---|---|
-| `shellguard status` | host identity and info | `CONNECT` → `CONNECTED` |
-| `shellguard ask "<task>"` | send a task | `INPUT` |
-| `shellguard events` | the session's audit trail | trace events |
-| `shellguard requests` | the pending approval | `approval_needed` |
-| `shellguard approve` / `deny <id>` | answer it | `APPROVAL_RESPONSE` |
-| `shellguard interrupt` | stop the running turn | `INTERRUPT` |
-| `shellguard resume` | continue the session | `CONNECT{session_id}` + `INPUT` |
-| `shellguard result` | the outcome and verification | `OUTPUT` |
-
-Exit codes: `0` ok · `1` not resolved or denied · `2` protocol error · `3` setup
-error · `4` integrity check failed · `10` waiting for approval.
-
-### Agent–Agent
-
-```bash
-shellguard serve --scenario nginx_syntax &
-shellguard supervise                  # an LLM supervisor reviews each request
-shellguard supervise --reviewer rules # deterministic review rules (the supervisor itself is still an LLM)
-```
-
-The supervisor is a ConnectOnion `Agent`. It hands the task to ShellGuard
-through `connect()` and answers ShellGuard's approval requests. By default
-it may approve config changes but not `stop_service`; when it tries, the
-broker refuses with an explanation.
-
-### From Python
-
-```python
-from shellguard import signing
-from shellguard.hosting import served
-from shellguard.remote import remote_agent
-
-shellguard = remote_agent(signing.load_identity("operator"), served(signing.home()))
-reply = shellguard.input("Why is nginx down on web01? Fix it.",
-                         on_approval=lambda request: {"approved": True, "scope": "once"})
-print(reply.text)   # the agent's report, followed by ShellGuard's verification
-```
-
-### Scenarios
-
-| Scenario | Fault | Typical fix |
-|---|---|---|
-| `nginx_syntax` | a directive is missing its `;` | corrected config (approved) |
-| `port_conflict` | a forgotten legacy service holds port 80 | stop it, start nginx (approved) |
-| `bad_root` | a typo in the document root, so every request is a 404 | corrected config (approved) |
-| `missing_include` | an included snippet was never deployed | remove the include (approved) |
-
-## How it works
-
-```
- operator CLI / supervisor agent ── connectonion.connect() ──┐   signed CONNECT · INPUT · events
-                                                             ▼   approval_needed ⇄ APPROVAL_RESPONSE
-                          connectonion.host()  (trust="strict", whitelist)   INTERRUPT · OUTPUT
-                                                             │
-                                  ShellGuard Agent (connectonion.Agent)
-                    ┌──────────────── tools ─────────────────┴──────────────────┐
-     shell / read_file                                       propose_fix / request_service_action
-        │ policy check (explains, never the wall)               │ approval from the session owner
-        ▼                                                       ▼
-     sandbox: bwrap + libseccomp + cgroups              broker: allowlist, attestation + grant check
-        │ kernel denials explained                              │ stage → nginx -t → swap → reload → health
-        └────────────── independent verification + hash-chained audit log ──────────────┘
-```
-
-- **Sandbox.** Each scenario is a disposable Alpine machine with nginx:
-  - The agent's commands join its namespaces through a launcher that drops
-    every capability and loads a libseccomp filter.
-  - The agent can read everything and change nothing important. It cannot
-    signal nginx, write its config, reach the network or see host secrets.
-  - Six controls, each with its own tests: [SANDBOX.md](SANDBOX.md).
-- **Broker.** The only component that can change the machine. It runs
-  outside the sandbox with five allowlisted operations and checks every
-  approval itself.
-- **Explained denials.** The policy check reads the command before it runs.
-  It's deliberately not the wall: commands it can't read correctly
-  (`sh -c '…'`, `busybox kill`) are stopped by the kernel, and both kinds of
-  refusal come back explained.
-- **ConnectOnion all the way down:**
-  - the agent loop and plugins;
-  - `host()` / `connect()`, signed frames and the trust whitelist;
-  - native approvals, address keys, and interruptible tool IO.
-
-  Where ConnectOnion didn't fit, the gap is written up in
-  [OIP-NOTES.md](OIP-NOTES.md#5-friction-met-in-practice-suggestions-for-connectonion).
-
-## Research
-
-v0.1 included an A/B study of whether explained denials help an agent recover (56 live runs). It found no
-detectable difference, because the tasks never pushed the agent past its tools. The summary is in
-[`docs/research/v0.1-explained-denials.md`](docs/research/v0.1-explained-denials.md). The harness and the per-run
-reports are preserved at the tag `v0.1-study`.
-
-## Limitations
-
-- **Platform.** Linux x86_64 with systemd and cgroup v2 only.
-- **Shared uid.** The agent and nginx share a uid inside the sandbox;
-  seccomp, read-only mounts and Yama keep them apart.
-- **Local by default.** Hosts are local-only unless `serve --relay`, which
-  announces the host's address on ConnectOnion's public relay. Nothing is
-  claimed about end-to-end encryption.
+`shellguard doctor` checks every prerequisite end to end, prints the effective budget, and suggests `ro`/`path`
+entries for toolchains on your `PATH` that the sandbox cannot see.
 
 ## Development
 
 ```bash
-make test                        # ~2 min, no API key: a scripted model drives the real stack
+make test                                   # the full suite (needs the sandbox prerequisites)
+.venv/bin/pytest -m "not sandbox"           # the unit tests CI runs
+SG_EXAMPLES=1000 .venv/bin/pytest tests/test_staging_property.py   # a longer property run
 .venv/bin/ruff check shellguard tests
-.venv/bin/pytest -m live         # opt-in: real model runs (needs `co auth`)
-shellguard exec -- sh -c 'cat ~/.ssh/id_ed25519; ls -A ~'   # try the sandbox directly
-shellguard log --verify          # check an audit trail
 ```
-
-<details>
-<summary>Project layout</summary>
-
-```
-shellguard/
-  runtime.py      Workbench (sandbox + broker + agent), in-process runs
-  hosting.py      serve with connectonion.host()
-  remote.py       connectonion.connect() clients
-  agent/          tools, approvers, supervisor, scripted model for tests
-  sandbox/        bwrap environment, namespace launcher, libseccomp profiles, systemd scopes
-  broker/         allowlisted operations, attestation and grant checks
-  policy.py · explain.py · gate.py · audit.py · verify.py
-  scenarios/      nginx_syntax, port_conflict, bad_root, missing_include
-tests/            keyless suite; test_live.py is opt-in
-```
-
-</details>
 
 ## Documentation
 
-- [SANDBOX.md](SANDBOX.md): the six sandbox controls, how each is enforced and the test that proves it.
-- [OIP-NOTES.md](OIP-NOTES.md): how ShellGuard's interaction flows map onto OIP-0001 over ConnectOnion's oip/0.1, gaps, and suggestions.
-- [docs/design.md](docs/design.md): the redesign (target architecture, security model, phases).
-- [docs/research/](docs/research): the v0.1 study.
-- [CHANGELOG.md](CHANGELOG.md): release notes.
+- [docs/design.md](docs/design.md): product direction, security model, capabilities and phases.
+- [docs/spikes/p1a-report.md](docs/spikes/p1a-report.md): the security spikes behind the sandbox's design decisions.
+- [docs/oip.md](docs/oip.md): how ShellGuard uses ConnectOnion and the OIP-0001 interaction model, with integration
+  notes.
+- [docs/research/](docs/research): the v0.1 explained-denials study (historical; reproducible from the tag
+  `v0.1-study`).
+- [CHANGELOG.md](CHANGELOG.md).
 
 ## Acknowledgements
 
-- [ConnectOnion](https://github.com/openonion/connectonion) provides the agent framework, the host and client, and the
-  protocol everything runs on.
-- The sandbox design follows Aaron Xie's
+- [ConnectOnion](https://github.com/openonion/connectonion): the agent framework and protocol the next phases build on.
+- The sandbox follows Aaron Xie's
   [*Our Agent's Test Suite Wrote to the Real Home Directory*](https://www.linkedin.com/pulse/our-agents-test-suite-wrote-real-home-directory-damage-aaron-xie-reqqc):
-  six controls enforced outside the program, and walls that explain themselves.
+  controls enforced outside the program.
 - The interaction model follows the [OIP-0001 draft](https://open-interaction-protocol.vercel.app/proposal).
 
 ## License

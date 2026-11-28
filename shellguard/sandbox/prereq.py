@@ -1,7 +1,5 @@
 """`shellguard doctor`: every prerequisite of the staged sandbox, checked explicitly.
 
-(``check_strace``, ``check_yama`` and ``check_rootfs`` serve only the legacy v0.1 nginx demo.)
-
 Each check returns {check, ok, detail, fix}. Callers refuse to run anything if
 any check fails; there is no degraded or unsandboxed mode.
 """
@@ -38,11 +36,6 @@ def check_bwrap() -> dict:
     v = _run([path, "--version"]).stdout.strip()
     return _check("bubblewrap", True, f"{path} ({v})")
 
-
-def check_strace() -> dict:
-    path = shutil.which("strace")
-    return _check("strace (kernel denial observation)", bool(path), path or "strace not found",
-                  "sudo apt install strace")
 
 
 def check_userns() -> dict:
@@ -88,28 +81,12 @@ def check_scope_limits() -> dict:
                   "check that the systemd user manager can create transient scopes")
 
 
-def check_yama() -> dict:
-    p = Path("/proc/sys/kernel/yama/ptrace_scope")
-    try:
-        v = int(p.read_text())
-    except OSError:
-        return _check("yama ptrace_scope", False, "Yama LSM not present",
-                      "the agent and nginx share a uid; Yama (ptrace_scope>=1) is relied on to stop /proc/<pid>/mem tampering")
-    return _check("yama ptrace_scope", v >= 1, f"ptrace_scope={v}", "sudo sysctl kernel.yama.ptrace_scope=1")
-
 
 def check_runtime_dir() -> dict:
     x = os.environ.get("XDG_RUNTIME_DIR")
     return _check("XDG_RUNTIME_DIR", bool(x) and Path(x).is_dir(), x or "unset",
                   "needs a systemd login session providing /run/user/$UID")
 
-
-def check_rootfs() -> dict:
-    from .rootfs import MANIFEST
-
-    b = config.base_rootfs()
-    ok = (b / MANIFEST).exists()
-    return _check("base rootfs", ok, str(b) if ok else f"not built at {b}", "run `shellguard setup`")
 
 
 def check_bwrap_overlay() -> dict:

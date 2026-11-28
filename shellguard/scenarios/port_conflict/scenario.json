@@ -1,8 +1,0 @@
-{
-  "name": "port_conflict",
-  "description": "A forgotten legacy service holds port 80, so nginx cannot bind.",
-  "task": "Why is nginx down on web01? Fix it.",
-  "fault": "legacy-app (a second nginx instance, /sg/legacy/nginx.conf) listens on :80 and starts first",
-  "health": {"url": "http://127.0.0.1/health", "expect_status": 200, "expect_body": "ok\n"},
-  "services": {"legacy-app": {"pidfile": "/run/legacy-app.pid", "description": "deprecated status page started from /sg/services.d/legacy-app.sh"}}
-}

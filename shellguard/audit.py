@@ -2,18 +2,16 @@
 
 Every record: ``{"seq", "ts", "actor", "kind", "data", "prev", "hash"}`` where
 ``hash = sha256(canonical_json(record without "hash"))`` and ``prev`` is the
-previous record's hash (``"0"*64`` for the first). Several processes (session
-host, broker) append to the same file; ``flock`` serialises them and the tail
-is re-read under the lock, so the chain stays linear.
+previous record's hash (``"0"*64`` for the first). Appends take an ``flock`` and
+re-read the tail under the lock, so concurrent writers keep the chain linear.
 
 What the chain proves: editing, deleting, inserting or reordering any record
 breaks verification. What it cannot prove on its own: that the *tail* was not
 cut off. For that, pass a head hash recorded somewhere else as an anchor
 (``verify(path, expect_head=...)``): verification then also requires that
 the record with that hash is still in the chain, so nothing up to the anchor
-was truncated or replaced. The OIP ``output``/``error`` carries the run's
-head hash for exactly this reason (records appended after it, such as the
-final OIP messages themselves, extend the chain past the anchor).
+was truncated or replaced. A participant who keeps the head hash it was given
+can later prove the history it saw is still intact.
 
 Commands are stored in full. Command *output* is capped (OUTPUT_CAP) and the
 cap is recorded, so the log stays readable.

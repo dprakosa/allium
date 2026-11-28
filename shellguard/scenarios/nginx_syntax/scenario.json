@@ -1,8 +1,0 @@
-{
-  "name": "nginx_syntax",
-  "description": "A missing semicolon in the site config stops nginx from starting.",
-  "task": "Why is nginx down on web01? Fix it.",
-  "fault": "http.d/site.conf: `root /srv/www` lacks its terminating semicolon",
-  "health": {"url": "http://127.0.0.1/health", "expect_status": 200, "expect_body": "ok\n"},
-  "services": {}
-}

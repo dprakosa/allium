@@ -4,8 +4,8 @@
 Two existing defects (F-1, F-2) and several design refinements came out of the work; [`docs/design.md`](../design.md)
 is updated to match.
 
-Spike code lives in `spikes/`. It is throwaway prototype code, not product code, and it is not part of the package
-or of CI. Reproduce with:
+The spike code was throwaway prototype code. Its findings became production code and tests in P1b, and the code was
+then removed; it is preserved at commit `6e923ed` (`git checkout 6e923ed -- spikes`). Reproduce from that commit with:
 
 ```sh
 uv pip install --python .venv/bin/python dulwich pathspec hypothesis   # spike-only libraries, not in the lockfile
@@ -272,4 +272,5 @@ scope and with special files dropped. Out-of-scope paths must be untouched.
 - Decide how to capture after a run ends: keep the frozen sandbox alive until capture, or remount read-only.
 - Seed the property tests from the real session machinery as well as plain bwrap.
 - Per-session proxy limits; audit records for proxy decisions.
-- Remove `spikes/` once P1b has its own tests, or keep it until the review if you want it as evidence.
+- `spikes/` was removed after P1b promoted its findings into production tests (preserved at `6e923ed`). The proxy
+  spike (`spikes/proxy.py`, `spikes/netns_listen.py`) is the reference for P2.

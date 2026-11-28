@@ -1,5 +1,4 @@
-"""Paths and resource ceilings. All limits live here so SANDBOX.md and the
-tests can quote one source of truth."""
+"""Paths and resource ceilings: one source of truth for the sandbox, its session budget and ShellGuard's state."""
 
 from __future__ import annotations
 
@@ -7,29 +6,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# Alpine minirootfs pinned by version and sha256 (from
-# dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/latest-releases.yaml,
-# release date 2026-11-05).
-ALPINE_VERSION = "3.24.4"
-ALPINE_BRANCH = "v3.24"
-ALPINE_ARCH = "x86_64"
-ALPINE_TARBALL = f"alpine-minirootfs-{ALPINE_VERSION}-{ALPINE_ARCH}.tar.gz"
-ALPINE_URL = (
-    f"https://dl-cdn.alpinelinux.org/alpine/{ALPINE_BRANCH}/releases/{ALPINE_ARCH}/{ALPINE_TARBALL}"
-)
-ALPINE_SHA256 = "cdaa38cb8de3537967ee5b6c9b6cd00cc962da2b018e6eea48696bb274923012"
-ROOTFS_PACKAGES = ("nginx", "curl")
-
 SLICE_PREFIX = "shellguard"  # systemd turns '-' into hierarchy: shellguard.slice/shellguard-<run>.slice
-
-
-def cache_dir() -> Path:
-    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-    return Path(base) / "shellguard"
-
-
-def base_rootfs() -> Path:
-    return cache_dir() / "base-rootfs"
 
 
 def runtime_dir() -> Path:
@@ -62,7 +39,7 @@ class Limits:
 
 @dataclass(frozen=True)
 class EnvLimits:
-    """Ceilings for the long-lived target environment (nginx + init)."""
+    """Ceilings for the sandbox's own init process (idle; it only keeps the namespaces alive)."""
 
     memory_max: str = "256M"
     tasks_max: int = 128
@@ -74,9 +51,7 @@ class EnvLimits:
 
 @dataclass(frozen=True)
 class SandboxConfig:
-    command_limits: Limits = field(default_factory=Limits)
     env_limits: EnvLimits = field(default_factory=EnvLimits)
-    hostname: str = "web01"
     boot_timeout: float = 10.0
     slice_memory_max: str | None = None     # aggregate ceilings for the whole session (workspace sandbox)
     slice_tasks_max: int | None = None
@@ -94,8 +69,8 @@ def config_file() -> Path:
     return Path(base) / "shellguard" / "config.toml"
 
 
-# Session resource budget. Real builds, package managers and test suites need far more than the legacy demo's
-# 256 MiB per command (P1 finding: realistic workloads were OOM-killed there). The memory budget scales with the
+# Session resource budget. Real builds, package managers and test suites need far more than a fixed 256 MiB per
+# command (finding F-3: realistic workloads were OOM-killed under one). The memory budget scales with the
 # machine: by default half of physical RAM for everything a session starts, so the host always keeps the other half.
 WORKSPACE_TIMEOUT = 600.0
 WORKSPACE_MEMORY = "50%"          # of physical RAM, or an absolute size such as "6G"

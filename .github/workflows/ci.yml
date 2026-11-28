@@ -23,8 +23,8 @@ jobs:
         run: uv sync --locked --extra dev
       - name: Lint
         run: uv run ruff check shellguard tests
-      # The sandbox suite needs bubblewrap, a systemd user session with delegated
-      # cgroups and the built rootfs, which hosted runners do not provide.
-      # Run it locally with `make test`.
+      # The sandbox suite needs bubblewrap and a systemd user session with
+      # delegated cgroups, which hosted runners do not provide. Run it locally
+      # with `make test`.
       - name: Test (no sandbox)
-        run: uv run pytest -m "not sandbox and not live"
+        run: uv run pytest -m "not sandbox"

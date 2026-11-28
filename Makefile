@@ -4,17 +4,16 @@ SG := $(VENV)/bin/shellguard
 
 .PHONY: setup test clean
 
-## One-command setup: venv, install, sandbox image, keys, prerequisite check.
+## Venv, install, prerequisite check.
 setup:
 	uv venv -q --python $(PY) $(VENV)
 	uv pip install -q --python $(VENV)/bin/python -e '.[dev]'
-	$(SG) setup
-	$(SG) keys init
 	$(SG) doctor
 
-## Keyless test suite (sandbox, broker, ConnectOnion host, interrupt/resume, audit).
+## The full suite (sandbox tests need the prerequisites `shellguard doctor` checks).
 test:
 	$(VENV)/bin/pytest -q
 
+## Remove what crashed runs left behind.
 clean:
-	$(SG) cleanup
+	$(SG) doctor --fix

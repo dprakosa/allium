@@ -1,9 +1,17 @@
 # ShellGuard design (v0.2 target)
 
-**Status:** agreed direction. P0 (research code out) and P1a (security spikes,
-[`docs/spikes/p1a-report.md`](spikes/p1a-report.md)) are done. **P1b (the sandbox core) is implemented and waiting
-for review:** `shellguard exec | diff | apply | discard | log | doctor` on ordinary Git workspaces. The v0.1 nginx
-agent stack still exists beside it (and its README section); P2 replaces it with the new agent loop.
+**Status:** agreed direction. P0 (research code out), P1a (security spikes,
+[`docs/spikes/p1a-report.md`](spikes/p1a-report.md)) and P1b (the sandbox core: `shellguard exec | diff | apply |
+discard | log | doctor` on ordinary Git workspaces) are done. The v0.1 nginx stack has been removed (it remains at
+the tag `v0.1-study`). **Next: P2**, the agent loop and capability grants.
+
+**The story every phase serves:** let an autonomous agent do useful shell work without implicitly giving it all of
+the operator's authority. ConnectOnion runs the agent loop, provides agent identity and carries remote participants'
+requests, approvals, interrupts and resumes. ShellGuard enforces the sandbox, isolates credentials and host state,
+controls network escalation, keeps changes staged until explicitly applied, enforces local grants whatever an agent
+claims, and records requests, decisions and persistent changes in an integrity-linked journal. *Identity answers who
+a participant is; ShellGuard's local policy answers what that participant is authorised to cause.* Code that does
+not directly support this is deferred.
 
 ShellGuard is a policy-enforced shell runtime for autonomous agents:
 - An agent works autonomously inside a kernel-enforced sandbox on your workspace.
@@ -544,7 +552,7 @@ known secret directory.
 | Sandbox lifecycle: systemd scopes, bwrap, the setns launcher, cleanup | |
 
 There is **no separate broker process.** v0.1's broker ran as the same uid as the controller and held the same
-keys, so it was not a boundary. Its approval checks survive in `authz`. A separately privileged broker comes back
+keys, so it was not a boundary. P2's `authz` re-implements its approval checks in the controller. A separately privileged broker comes back
 only for operations that need privileges the controller lacks (for example host service control or credentialed
 pushes), and only under a different uid.
 
@@ -567,8 +575,8 @@ ShellGuard's supervision interface follows the OIP-0001 interaction model, carri
   `host()`/`connect()` carry everything once a second participant exists.
 - The bundled supervisor becomes **an example** (`examples/supervisor.py`), not a command. Any whitelisted,
   granted ConnectOnion agent can supervise.
-- Friction met with ConnectOnion and OIP-0001 stays documented in `docs/oip.md` (currently `OIP-NOTES.md`). One
-  example: the Python client drops `feedback` on denials.
+- Friction met with ConnectOnion and OIP-0001 is documented in [`docs/oip.md`](oip.md). One example: the Python
+  client drops `feedback` on denials.
 
 ## 10. CLI
 
@@ -586,23 +594,18 @@ shellguard doctor [--fix]                          prerequisites; --fix cleans u
 - A non-interactive `run` denies requests outside the pre-grants, leaves changes staged, and signals that with a
   distinct exit code.
 - `exec` is the boundary on its own (no LLM, same sandbox, same staging).
-- **Removed:**
-  - `investigate`, `sandbox-exec`, `setup`, `keys`;
-  - `ask`, `approve`, `deny`, `requests`, `result`, `events`, `interrupt`, `resume`, `status`;
-  - `supervise`, `cleanup`, `--scenario`;
-  - removed in P0: `oip map`, `experiment`, `--condition`, `--restrict-status`, `--scripted`.
+- Implemented so far: `exec`, `diff`, `apply DIGEST`, `discard`, `log`, `doctor` (plus `--memory` and
+  `--expect-head`). Every v0.1 command has been removed.
 
 ## 11. Disposition of existing code
 
-| Delete | Retain | Rewrite or simplify |
-|---|---|---|
-| `broker/` (salvage `verify_approval` into `authz`) | `sandbox/launch.py` (setns, capabilities, rlimits, seccomp) | `sandbox/env.py` → the allowlisted host view, overlay, constructed environment, session-slice limits, daemons no longer reaped per command |
-| `policy.py` (bashlex rules) | `sandbox/systemd.py` (helpers get a constructed environment, F-1); `prereq.py` (minus strace, plus overlay, freezer and Landlock checks) | `sandbox/seccomp.py` → one profile |
-| `sandbox/denials.py` (strace) | `audit.py` | `runtime.py` → `session.py` (sandbox + authz + proxy + staging + audit) |
-| `verify.py`; `scenarios/` → `demos/nginx/`; `sandbox/rootfs.py` → the demo's build script | `agent/io.py`, `approvers.TerminalApprover` | `agent/tools.py` (2 tools); `agent/prompt.py` (generic, states the boundary, reads `AGENTS.md` as untrusted) |
-| `signing.py` attestation, `init_keys`, `DEFAULT_GRANTS` | `hosting.py` (including the suppression of `~/.claude` and `~/.codex` writes) | `explain.py` → only refusals ShellGuard makes itself |
-| `gate.py` (folds into Session) | `remote.py`'s local-endpoint workaround (the re-attach hack goes) | `cli.py` (§10); `config.py` (XDG paths) |
-| **Done in P0:** `experiment/`, `oip/`, `agent/scripts.py`, the conditions, `restrict_status`, `results/`, SciPy | `errors.py`, owner-aware cleanup | new: `authz.py`, `proxy.py`, `staging.py`, `profile.py` |
+**Done.** P0 removed the research code; P1b built the new core and then removed the whole v0.1 stack: the broker and
+its service operations, the scenarios and their Alpine image, the bashlex policy check, the strace denial tracer,
+nginx verification, the v0.1 agent, supervisor, hosting and served-session commands, `SANDBOX.md` and the demo
+recording. What survived, adapted: the sandbox lifecycle and namespace launcher (`sandbox/base.py`, `launch.py`), the
+libseccomp filter (one profile), the systemd helpers, owner-aware cleanup, and the hash-chained journal (`audit.py`).
+Everything removed remains at the tag `v0.1-study`; P2 and P3 rebuild the agent loop and participants on the new core
+rather than restoring the old code.
 
 ## 12. Demos, tests, evaluation; where nginx fits
 
@@ -611,12 +614,13 @@ shellguard/            product only; `grep -ri nginx shellguard/` must return no
 tests/                 unit, sandbox integration, end to end via tests/fixtures/scripted_llm.py
 examples/supervisor.py reference ConnectOnion supervisor (a participant, not a CLI feature)
 demos/python-tests/    the primary demo: a real bug (no approval needed) plus an uninstalled dev dependency (needs net:)
-demos/nginx/           build-rootfs.sh, the four nginx workloads, run.py on the public Python API
+demos/nginx/           optional: the v0.1 nginx workloads (tag `v0.1-study`), only if a second workload helps
 eval/                  later: harness, invariants, protocol, all on the public API, outside the package
 docs/                  design.md, sandbox.md (threat model), oip.md, research/
 ```
 
-- **nginx is a demonstration workload.**
+- **nginx is at most a secondary demonstration workload** (the v0.1 scenarios are at the tag `v0.1-study`); the
+  primary demo is a normal developer task.
   - The agent edits the config and restarts nginx itself, with no approval, because the sandbox is disposable.
   - Review still matters for the persistent effect: the config bundle goes through `apply`, where a reviewer can
     reject `access_log off` or `client_max_body_size 0`.
@@ -717,22 +721,22 @@ Each phase stops for review.
       property-based tests.
     - **Decision:** A or B.
   - **S3: proxy.** The fd plumbing into the netns, plus a test for every row in §5.
-- **P1b, sandbox core. Implemented; waiting for review.**
+- **P1b, sandbox core. Done.**
   - The profile (operator config then flags), the allowlisted host view, the constructed environment, and staging with
     change bundles (merged-view capture, Git scope).
-  - Fixes for F-1 (helper environments) and F-2 (init's start signal).
+  - Fixes for F-1 (helper environments), F-2 (init's start signal) and F-3 (the memory budget scales with RAM).
+  - Then removed the v0.1 stack and the spike code.
   - New dependencies: `dulwich` and `pathspec` (runtime), `hypothesis` (dev).
   - One seccomp profile, no strace, session-slice limits, XDG state.
   - Commands: `exec`, `diff`/`apply`/`discard`, `log`, `doctor`.
 - **P2, controller.**
   - `authz` (execution-scoped `once` and `session` grants; `apply` bound to a bundle digest).
-  - The proxy, the two tools, local `run` with terminal approvals, interrupt and resume.
-  - Delete `broker/`, `policy.py` and `verify.py`.
+  - The proxy (reference: the P1a spike at `6e923ed`), the two tools, local `run` with terminal approvals, interrupt
+    and resume.
 - **P3, participants.**
   - `serve` and `connect`, grants by address, `apply` routed to the session owner.
   - `examples/supervisor.py` and the hosted tests.
   - Check whether `host()` with one agent instance isolates sessions; otherwise enforce one session per workspace.
-  - Replace the hidden `serve --script` test hook.
 - **P4, demos and docs.**
   - The two demos.
   - A README built around §2 and §13.

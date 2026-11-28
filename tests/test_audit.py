@@ -7,7 +7,7 @@ from shellguard.audit import GENESIS, AuditLog, read, verify
 def _fill(path, n=5):
     log = AuditLog(path, actor="test")
     for i in range(n):
-        log.append("command.requested", command=f"echo {i} && cat /etc/nginx/nginx.conf | grep -n listen")
+        log.append("command.requested", command=f"echo {i} && cat pyproject.toml | grep -n version")
     return log
 
 
@@ -19,7 +19,7 @@ def test_chain_verifies_and_keeps_full_commands(tmp_path):
     recs = list(read(p))
     assert [r["seq"] for r in recs] == list(range(5))
     assert recs[0]["prev"] == GENESIS
-    assert recs[3]["data"]["command"] == "echo 3 && cat /etc/nginx/nginx.conf | grep -n listen"
+    assert recs[3]["data"]["command"] == "echo 3 && cat pyproject.toml | grep -n version"
 
 
 def test_detects_edit(tmp_path):

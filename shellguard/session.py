@@ -253,8 +253,9 @@ class Session:
             self._set_state("discarded")
 
     # ------------------------------------------------------------------ journal
-    def verify(self) -> tuple[bool, list[str]]:
-        ok, problems = audit.verify(self.journal.path)
+    def verify(self, expect_head: str | None = None) -> tuple[bool, list[str]]:
+        """The hash chain (optionally anchored to a head hash recorded elsewhere) and every stored change set."""
+        ok, problems = audit.verify(self.journal.path, expect_head=expect_head)
         for rec in audit.read(self.journal.path):
             if rec["kind"] in ("changes.reviewed", "changes.applied"):
                 d = rec["data"]["digest"]

@@ -1,12 +1,11 @@
 """Every helper process ShellGuard starts on the host goes through here.
 
-ShellGuard's helpers (``systemctl``, ``systemd-run``, ``bwrap``, the namespace launcher, ``tar``) must not be steered
+ShellGuard's helpers (``systemctl``, ``systemd-run``, ``bwrap``, the namespace launcher) must not be steered
 by the operator's shell environment: an inherited ``LD_PRELOAD``, ``GIT_CONFIG_*`` or ``PYTHONPATH`` would run code in
 them, and bwrap's PID 1 environment is readable from inside the sandbox. So each helper starts with a *constructed*
 environment: a fixed ``PATH`` and locale, plus only what ``systemd-run``/``systemctl`` need to reach the user manager.
 
-``tests/test_hostcmd.py`` fails if any module calls ``subprocess`` directly. The one deliberate exception is the CLI
-re-spawning ShellGuard itself (``shellguard serve``), which is the controller and needs the operator's credentials.
+``tests/test_hostcmd.py`` fails if any module calls ``subprocess`` directly.
 """
 
 from __future__ import annotations

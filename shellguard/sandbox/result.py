@@ -19,11 +19,6 @@ class ExecResult:
     cancelled: bool = False
     stragglers_killed: int = 0
     report: dict = field(default_factory=dict)
-    denials: list = field(default_factory=list)
-
-    @property
-    def ok(self) -> bool:
-        return self.exit_code == 0 and not self.denials
 
     def to_dict(self) -> dict:
         return asdict(self)

@@ -1,6 +1,6 @@
 """F-1: every helper process ShellGuard starts gets a constructed environment.
 
-Found in P1a: v0.1's `systemctl` helpers inherited the operator's environment, so an inherited LD_PRELOAD ran
+Found in P1a: the `systemctl` helpers inherited the operator's environment, so an inherited LD_PRELOAD ran
 inside them. The static test keeps any module from calling `subprocess` directly; the sandbox test proves the
 property dynamically with an LD_PRELOAD canary that records which programs loaded it.
 """
@@ -19,9 +19,7 @@ from shellguard import hostcmd
 
 PKG = Path(__file__).resolve().parent.parent / "shellguard"
 SPAWNS = {"run", "Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput"}
-# The CLI re-spawning ShellGuard itself (`shellguard serve`) is the controller, not a helper: it needs the
-# operator's environment (model credentials). This is the only allowed direct call.
-ALLOWED = {("cli.py", "_spawn_serve")}
+ALLOWED: set[tuple[str, str]] = set()   # no exceptions
 
 
 def _direct_calls() -> list[tuple[str, str, int]]:

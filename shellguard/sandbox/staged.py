@@ -15,7 +15,7 @@ from pathlib import Path
 from .. import config
 from ..profile import Profile
 from . import systemd, view
-from .env import Sandbox, _new_run_id, _process_identity
+from .base import Sandbox, _new_run_id, _process_identity
 from .result import ExecResult
 
 INIT = """#!/bin/sh
@@ -73,8 +73,8 @@ class StagedSandbox(Sandbox):
 
         ``result.report["oom_kills"]`` counts processes the session's memory limit killed during the command."""
         before = self._oom_kills()
-        res = self.exec(command, profile="sandbox", limits=self.profile.limits(), cancel=cancel, reap=False,
-                        env=self.env, cwd=str(self.workspace))
+        res = self.exec(command, limits=self.profile.limits(), env=self.env, cwd=str(self.workspace), cancel=cancel,
+                        reap=False)
         res.report["oom_kills"] = max(0, self._oom_kills() - before)
         return res
 

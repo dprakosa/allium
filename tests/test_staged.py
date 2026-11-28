@@ -137,7 +137,7 @@ def test_host_loopback_services_are_unreachable(sandbox):
 
 
 def test_f2_init_starts_when_the_controller_has_many_fds_open(sandbox):
-    """F-2: v0.1's init used `<&N`, which dash (the host's /bin/sh) rejects for N >= 10."""
+    """F-2: an init script using `<&N` breaks under dash (the host's /bin/sh), which rejects N >= 10."""
     held = [os.open("/dev/null", os.O_RDONLY) for _ in range(40)]
     try:
         assert sandbox().run("echo up").stdout == "up\n"
@@ -234,7 +234,7 @@ def test_session_slice_limits_are_set(sandbox):
 
 
 def test_default_budget_fits_realistic_workloads(sandbox):
-    """P1 finding: the legacy 256 MiB ceiling OOM-killed ordinary tools. The default budget (half of RAM) must let
+    """F-3: a fixed 256 MiB ceiling OOM-killed ordinary tools. The default budget (half of RAM) must let
     a command use 1 GiB."""
     from shellguard.config import mem_total
     if mem_total() < 4 * 1024**3:
