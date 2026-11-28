@@ -1,6 +1,6 @@
 # Allium
 
-[![CI](https://github.com/dprakosa/ShellGuard/actions/workflows/ci.yml/badge.svg)](https://github.com/dprakosa/ShellGuard/actions/workflows/ci.yml)
+[![CI](https://github.com/dprakosa/allium/actions/workflows/ci.yml/badge.svg)](https://github.com/dprakosa/allium/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
 ![License](https://img.shields.io/badge/license-Apache--2.0-green)
 
@@ -27,7 +27,7 @@ repository, asks before it uses the network, and changes nothing until you apply
 ## Installation
 
 ```bash
-uv tool install git+https://github.com/dprakosa/ShellGuard
+uv tool install git+https://github.com/dprakosa/allium
 allium doctor
 ```
 

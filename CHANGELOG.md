@@ -24,5 +24,5 @@ All notable changes to this project are documented here. The format follows
 
 ShellGuard prototype (superseded).
 
-[Unreleased]: https://github.com/dprakosa/ShellGuard/compare/v0.1-study...main
-[0.1.0]: https://github.com/dprakosa/ShellGuard/tree/v0.1-study
+[Unreleased]: https://github.com/dprakosa/allium/compare/v0.1-study...main
+[0.1.0]: https://github.com/dprakosa/allium/tree/v0.1-study

@@ -37,9 +37,9 @@ dependencies = [
 dev = ["hypothesis>=6.170", "pytest>=8", "ruff==0.17.6"]
 
 [project.urls]
-Homepage = "https://github.com/dprakosa/ShellGuard"
-Repository = "https://github.com/dprakosa/ShellGuard"
-Issues = "https://github.com/dprakosa/ShellGuard/issues"
+Homepage = "https://github.com/dprakosa/allium"
+Repository = "https://github.com/dprakosa/allium"
+Issues = "https://github.com/dprakosa/allium/issues"
 
 [project.scripts]
 allium = "allium.cli:main"
