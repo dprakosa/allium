@@ -60,6 +60,8 @@ allium serve                              # prints the host address
 python examples/supervisor.py --allium 0x<host> "make the failing tests pass"
 ```
 
+[examples/](examples/README.md) has a demo repository that walks through both.
+
 ## Configuration
 
 `~/.config/allium/config.toml`:
