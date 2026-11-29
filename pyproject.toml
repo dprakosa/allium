@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "allium-sandbox"
 dynamic = ["version"]
-description = "Bounded autonomy for AI agents with a shell: a staged, kernel-enforced workspace sandbox"
+description = "A sandbox for autonomous coding agents"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"

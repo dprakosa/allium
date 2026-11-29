@@ -10,7 +10,7 @@ A sandbox for autonomous coding agents.
 Run AI coding agents without giving them your machine. Allium isolates execution, controls network access, and
 stages repository changes for review before they reach your working tree.
 
-![Allium terminal demonstration](docs/demo.gif)
+![Allium terminal demonstration](https://github.com/dprakosa/allium/raw/main/docs/demo.gif)
 
 <sub>Live agent execution: an approved dependency installation, a blocked outbound connection, and a reviewed change
 set.</sub>
@@ -25,7 +25,7 @@ set.</sub>
 
 Built on [ConnectOnion](https://github.com/openonion/connectonion), with remote supervision through the
 [OIP-0001](https://open-interaction-protocol.vercel.app/proposal) interaction model. See the
-[integration documentation](docs/connectonion.md).
+[integration documentation](https://github.com/dprakosa/allium/blob/main/docs/connectonion.md).
 
 ## Requirements
 
@@ -68,7 +68,7 @@ allium serve                                                # prints its Connect
 python examples/supervisor.py --allium 0x<address> "..."
 ```
 
-[examples/](examples/README.md) has a demo repository that walks through both.
+[examples/](https://github.com/dprakosa/allium/blob/main/examples/README.md) has a demo repository that walks through both.
 
 ## Configuration
 
@@ -94,19 +94,19 @@ Allium uses Linux isolation primitives and shares the host kernel. Paths you sha
 destinations you approve extend the sandbox's trust boundary, and anything the sandbox can read, including your
 repository, can reach the model provider.
 
-See the [security model](docs/security.md) for the threat model, isolation guarantees and known limitations. Report
-vulnerabilities as described in [SECURITY.md](SECURITY.md).
+See the [security model](https://github.com/dprakosa/allium/blob/main/docs/security.md) for the threat model, isolation guarantees and known limitations. Report
+vulnerabilities as described in [SECURITY.md](https://github.com/dprakosa/allium/blob/main/SECURITY.md).
 
 ## Documentation
 
-- [Architecture](docs/architecture.md)
-- [Security model](docs/security.md)
-- [ConnectOnion integration](docs/connectonion.md)
+- [Architecture](https://github.com/dprakosa/allium/blob/main/docs/architecture.md)
+- [Security model](https://github.com/dprakosa/allium/blob/main/docs/security.md)
+- [ConnectOnion integration](https://github.com/dprakosa/allium/blob/main/docs/connectonion.md)
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+See [CONTRIBUTING.md](https://github.com/dprakosa/allium/blob/main/CONTRIBUTING.md).
 
 ## License
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](https://github.com/dprakosa/allium/blob/main/LICENSE)
