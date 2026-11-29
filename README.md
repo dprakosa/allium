@@ -36,7 +36,7 @@ Built on [ConnectOnion](https://github.com/openonion/connectonion), with remote 
 ## Quickstart
 
 ```bash
-uv tool install git+https://github.com/dprakosa/allium
+uv tool install allium-sandbox
 allium doctor
 
 cd your-project

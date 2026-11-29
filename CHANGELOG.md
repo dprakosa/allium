@@ -31,6 +31,7 @@ First release.
 - Distributed as `allium-sandbox` (the `allium` and `allium-cli` names on PyPI belong to unrelated projects); the
   command is `allium`.
 - CI: `make check` on Python 3.12 and 3.13 for every push and pull request.
+- Releases are published to PyPI by a GitHub Actions workflow with trusted publishing.
 
 ### Security
 
