@@ -54,12 +54,7 @@ All notable changes to this project are documented here. The format follows
 
 - The Python distribution is named `allium-sandbox` to avoid the unrelated `allium` and `allium-cli` projects on
   PyPI. The import package and executable remain `allium`.
-- Renamed from ShellGuard and rewritten. The previous prototype is preserved at the tag `v0.1-study`.
-
-## [0.1.0] - 2026-11-27
-
-ShellGuard prototype (superseded).
+- Renamed from ShellGuard and rewritten.
 
 [Unreleased]: https://github.com/dprakosa/allium/compare/v0.2.0...main
-[0.2.0]: https://github.com/dprakosa/allium/compare/v0.1-study...v0.2.0
-[0.1.0]: https://github.com/dprakosa/allium/tree/v0.1-study
+[0.2.0]: https://github.com/dprakosa/allium/releases/tag/v0.2.0
