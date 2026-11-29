@@ -33,10 +33,13 @@ Built on [ConnectOnion](https://github.com/openonion/connectonion), with remote 
 - bubblewrap ≥ 0.8 and libseccomp
 - Python ≥ 3.12
 
+On Debian or Ubuntu, `sudo apt install bubblewrap`. On Fedora, `sudo dnf install bubblewrap`.
+
 ## Quickstart
 
 ```bash
-uv tool install allium-sandbox
+uv tool install allium-sandbox --with-executables-from connectonion
+co auth                        # sign in for ConnectOnion's models
 allium doctor
 
 cd your-project
@@ -59,6 +62,8 @@ allium exec --net pypi.org --net files.pythonhosted.org -- pip download six
 allium discard                                              # drop the staged changes
 allium log --verify                                         # check the journal
 ```
+
+Provider keys are read from the environment or from `~/.co/keys.env`.
 
 Let a supervising agent drive the worker over ConnectOnion. It can approve what its grant allows, but only you can
 apply changes unless you grant it `apply`:

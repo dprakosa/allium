@@ -158,6 +158,7 @@ def build_agent(live: Live, authority: Authority, llm, max_iterations: int = 60)
 
 
 GOOGLE_RETRIES = 16          # about two and a half minutes of backoff
+KEYS_FILE = "~/.co/keys.env"  # ConnectOnion loads provider keys from here at import
 
 
 def make_llm(model: str):
@@ -168,11 +169,16 @@ def make_llm(model: str):
     from .errors import AlliumError
 
     if model.startswith("co/") and not os.environ.get("OPENONION_API_KEY"):
-        raise AlliumError("OPENONION_API_KEY is not set: run `co auth` (or pass --model with another provider's key)")
+        raise AlliumError(f"{model} needs OPENONION_API_KEY: run `co auth`, or pass --model with another provider's key")
     if model.startswith(("gemini", "gemma")) and not (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")):
-        raise AlliumError(f"{model} needs GEMINI_API_KEY (a Google AI Studio key)")
+        raise AlliumError(f"{model} needs GEMINI_API_KEY (a Google AI Studio key) in the environment or {KEYS_FILE}")
+    if model.startswith("gpt-") and not os.environ.get("OPENAI_API_KEY"):
+        raise AlliumError(f"{model} needs OPENAI_API_KEY in the environment or {KEYS_FILE}")
     # Gemma is not in ConnectOnion's model registry; it uses the same endpoint as Gemini.
-    llm = GeminiLLM(model=model) if model.startswith("gemma") else create_llm(model)
+    try:
+        llm = GeminiLLM(model=model) if model.startswith("gemma") else create_llm(model)
+    except ValueError as e:                      # an unknown model or a provider key ConnectOnion could not find
+        raise AlliumError(f"{model}: {e}") from None
     if isinstance(llm, GeminiLLM):
         # AI Studio rate-limits per minute (429) and sheds load (503); the OpenAI client retries both with backoff,
         # but its default of 2 retries ends the turn within seconds.

@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A missing provider key (e.g. `OPENAI_API_KEY`) is a clear error naming where to put it, not a traceback.
+- The quickstart installs ConnectOnion's `co` command, which `co auth` needs.
+
 ## [0.1.0] - 2026-11-29
 
 First release.
