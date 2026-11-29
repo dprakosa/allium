@@ -25,7 +25,7 @@ jobs:
 
   sandbox:
     name: sandbox tests (bubblewrap, seccomp, cgroups, egress proxy)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.0
@@ -33,7 +33,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q bubblewrap
-          # Ubuntu 24.04 confines unprivileged user namespaces with AppArmor by default.
+          # Ubuntu confines unprivileged user namespaces with AppArmor by default.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Start a systemd user session
         run: |

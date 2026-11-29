@@ -90,7 +90,7 @@ def check_runtime_dir() -> dict:
 
 
 def check_bwrap_overlay() -> dict:
-    """bubblewrap >= 0.8 with overlay mounts inside an unprivileged user namespace (the staged workspace)."""
+    """bubblewrap >= 0.11 with overlay mounts inside an unprivileged user namespace (the staged workspace)."""
     import tempfile
 
     if not shutil.which("bwrap"):
@@ -108,7 +108,7 @@ def check_bwrap_overlay() -> dict:
             for d in dirs:
                 os.chmod(os.path.join(root, d), 0o700)
     return _check("overlay in a user namespace", ok, detail,
-                  "needs bubblewrap >= 0.8 and a kernel with unprivileged overlayfs (>= 5.11)")
+                  "needs bubblewrap >= 0.11 and a kernel with unprivileged overlayfs (>= 5.11)")
 
 
 def check_staged_sandbox() -> dict:

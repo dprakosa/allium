@@ -30,7 +30,7 @@ Built on [ConnectOnion](https://github.com/openonion/connectonion), with remote 
 ## Requirements
 
 - Linux (x86_64) with systemd and cgroup v2
-- bubblewrap ≥ 0.8 and libseccomp
+- bubblewrap ≥ 0.11 and libseccomp
 - Python ≥ 3.12
 
 On Debian or Ubuntu, `sudo apt install bubblewrap`. On Fedora, `sudo dnf install bubblewrap`.
