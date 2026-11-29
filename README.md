@@ -15,18 +15,6 @@ stages repository changes for review before they reach your working tree.
 <sub>Live agent execution: an approved dependency installation, a blocked outbound connection, and a reviewed change
 set.</sub>
 
-## How it works
-
-```
-agent ── commands ──▶ sandbox: a staged copy of your repository
-                        │
-                        ├── network ──▶ egress proxy ──▶ approved hosts only
-                        │
-                        └── changes ──▶ allium diff ──▶ allium apply ──▶ your working tree
-
-every command, approval, connection and applied change ──▶ hash-chained journal
-```
-
 ## Features
 
 - **Staged execution**: agents edit, build and test in an isolated copy of your repository. Review changes before
@@ -62,37 +50,25 @@ allium apply <digest>          # apply exactly that change set
 
 ## Usage
 
-### Running an agent
-
 ```bash
 allium run "make the failing tests pass"                    # ConnectOnion models (co auth)
 allium run --model gpt-6-luna "..."                         # OpenAI (OPENAI_API_KEY)
 allium run --model gemma-4-26b-a4b-it "..."                 # Google AI Studio (GEMINI_API_KEY)
-```
 
-### Running commands directly
-
-```bash
-allium exec -- make test                                    # changes stay staged
+allium exec -- make test                                    # run a command yourself; changes stay staged
 allium exec --net pypi.org --net files.pythonhosted.org -- pip download six
+
+allium diff                                                 # review the staged changes
+allium apply <digest>                                       # apply exactly what you reviewed
+allium discard                                              # or throw it away
+allium log --verify                                         # check the journal
 ```
 
-### Reviewing changes
-
-```bash
-allium diff                    # review the staged changes
-allium apply <digest>          # apply exactly what you reviewed
-allium discard                 # or throw it away
-allium log --verify            # check the journal
-```
-
-### Remote supervision
-
-A supervising agent drives the worker over ConnectOnion. It can approve what its grant allows, but only you can
+Let a supervising agent drive the worker over ConnectOnion. It can approve what its grant allows, but only you can
 apply changes unless you grant it `apply`:
 
 ```bash
-allium serve                   # prints its ConnectOnion address
+allium serve                                                # prints its ConnectOnion address
 python examples/supervisor.py --allium 0x<address> "make the failing tests pass"
 ```
 
