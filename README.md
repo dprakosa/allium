@@ -24,7 +24,8 @@ set.</sub>
 - **Audit trail**: hash-chained records of execution and approvals.
 
 Built on [ConnectOnion](https://github.com/openonion/connectonion), with remote supervision through the
-[OIP-0001](https://open-interaction-protocol.vercel.app/proposal) interaction model. See the [integration documentation](docs/connectonion.md).
+[OIP-0001](https://open-interaction-protocol.vercel.app/proposal) interaction model. See the
+[integration documentation](docs/connectonion.md).
 
 ## Requirements
 
