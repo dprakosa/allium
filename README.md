@@ -3,27 +3,34 @@
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
 ![License](https://img.shields.io/badge/license-Apache--2.0-green)
 
-Run AI coding agents without giving them your machine. Allium runs the agent in a sandbox on a staged copy of your
-Git repository, asks before it uses the network, and changes nothing until you apply the result.
+Run AI coding agents without giving them your machine. Allium sandboxes the agent on a staged copy of your Git
+repository, asks before it uses the network, and changes nothing until you apply the result.
 
-![allium run with a live model: PyPI is granted, a dependency's request to another server is blocked, and the fix is applied after review](docs/demo.gif)
+![allium run with a live model: it asks for PyPI, a dependency's install script tries to reach another server and is blocked, the tests pass, and the change is applied only after review](docs/demo.gif)
 
-<sub>A real `allium run`: PyPI is granted for the install, a dependency's request to another server is blocked, and
-the fix is applied after review.</sub>
+<sub>A real `allium run`: the agent gets PyPI for the install; a dependency's install script tries to reach another server and is blocked. Your files change only when you apply.</sub>
 
 ## Features
 
-- **Staged changes**: the agent works on a copy; you review the diff and apply it.
-- **Sandboxed**: no access to your home directory, credentials, processes or network (bubblewrap, seccomp, cgroups).
-- **Network on request**: approved per command and per host, through an egress proxy.
-- **Remote supervision**: [ConnectOnion](https://github.com/openonion/connectonion) agents or people can drive a
-  session using the [OIP-0001](docs/connectonion.md#the-interaction-model) interaction model, within the grants you
-  give them.
-- **Audit log**: a hash-chained journal of every command, decision and applied change.
+- **Staged workspace**: the agent edits, builds and tests freely; your files change only when you apply the reviewed
+  change set.
+- **Isolation**: no access to your home directory, credentials, host processes or network (bubblewrap, seccomp,
+  cgroups).
+- **Network on request**: outbound access is approved per command and per host, through an egress proxy.
+- **Remote supervision**: other ConnectOnion agents or people can drive a session over the
+  [OIP-0001](docs/connectonion.md#the-interaction-model) interaction model; their approvals count only within the
+  grants you configured for them.
+- **Local authority**: every approval is checked against your local grants, whoever gives it.
+- **Audit log**: a hash-chained journal of commands, approvals, network connections and applied changes.
+- Built on [ConnectOnion](https://github.com/openonion/connectonion).
 
-## Install
+## Requirements
 
-Requires Linux with systemd and cgroup v2, bubblewrap ≥ 0.8, libseccomp and Python ≥ 3.12.
+- Linux (x86_64) with systemd and cgroup v2
+- bubblewrap ≥ 0.8 and libseccomp
+- Python ≥ 3.12
+
+## Installation
 
 ```bash
 uv tool install git+https://github.com/dprakosa/allium
@@ -32,32 +39,33 @@ allium doctor
 
 ## Usage
 
+Let an agent work on a task:
+
 ```bash
-allium run "make the failing tests pass"
-allium run --model gpt-6-luna "make the failing tests pass"
+allium run "make the failing tests pass"                            # ConnectOnion models (co auth)
+GEMINI_API_KEY=... allium run --model gemma-4-26b-a4b-it "..."      # or a Google AI Studio key
 ```
 
-Models: `co/…` (`co auth`), `gpt-…` (`OPENAI_API_KEY`), or `gemini-…` and `gemma-…` (`GEMINI_API_KEY`).
-
-Run commands in the sandbox yourself:
+Or run commands in the sandbox yourself:
 
 ```bash
-allium exec -- make test                       # changes stay staged
+allium exec -- make test                  # changes stay staged
 allium exec --net pypi.org -- pip download six
-allium diff                                    # review
-allium apply <digest>                          # apply exactly what you reviewed
-allium discard
-allium log --verify
+allium diff                               # review the staged changes
+allium apply <digest>                     # apply exactly what you reviewed
+allium discard                            # or throw it away
+allium log --verify                       # check the journal
 ```
 
-Let another agent supervise over ConnectOnion. It can approve only what its grant allows:
+Let a supervising agent drive the worker over ConnectOnion. It can approve what its grant allows, but only you can
+apply changes unless you grant it `apply`:
 
 ```bash
-allium serve                                   # prints the host address
+allium serve                              # prints the host address
 python examples/supervisor.py --allium 0x<host> "make the failing tests pass"
 ```
 
-See [examples/](examples/README.md) for a demo repository.
+[examples/](examples/README.md) has a demo repository that walks through both.
 
 ## Configuration
 
@@ -79,8 +87,9 @@ may_grant = ["net:pypi.org", "net:files.pythonhosted.org"]
 
 ## Documentation
 
-[Architecture](docs/architecture.md) · [Security model](docs/security.md) ·
-[ConnectOnion integration](docs/connectonion.md)
+- [Architecture](docs/architecture.md)
+- [Security model](docs/security.md)
+- [ConnectOnion integration](docs/connectonion.md)
 
 ## Contributing
 
