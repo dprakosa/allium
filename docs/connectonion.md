@@ -4,7 +4,7 @@ Allium builds on [ConnectOnion](https://github.com/openonion/connectonion) (pinn
 
 | ConnectOnion provides | Allium provides |
 |---|---|
-| the agent loop (`connectonion.Agent`) and model access (`co/` models through `co auth`, OpenAI models with `OPENAI_API_KEY`, Gemini and Gemma with `GEMINI_API_KEY`) | the sandbox, credential and host isolation |
+| the agent loop (`connectonion.Agent`) and model access (`co/` models through `co auth`, OpenAI models with `OPENAI_API_KEY`, Gemini and Gemma with `GEMINI_API_KEY`, local models with `ollama/`) | the sandbox, credential and host isolation |
 | agent identity (address keys) and authenticated, signed participant frames | network capability escalation through the egress proxy |
 | the request/response, approval, interrupt and resume interaction model | staged changes that persist only through `apply` |
 | hosted sessions (`host()`) and remote participation (`connect()`) | local grants enforced whatever a participant claims |

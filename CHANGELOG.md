@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Local models through Ollama (`--model ollama/...`) are documented.
+
 ### Fixed
 
 - A missing provider key (e.g. `OPENAI_API_KEY`) is a clear error naming where to put it, not a traceback.

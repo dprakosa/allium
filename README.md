@@ -49,18 +49,26 @@ allium apply <digest>          # apply them
 ## Usage
 
 ```bash
-allium run "..."                                            # ConnectOnion models (co auth)
-allium run --model gpt-6-luna "..."                         # OpenAI (OPENAI_API_KEY)
-allium run --model gemma-4-26b-a4b-it "..."                 # Google AI Studio (GEMINI_API_KEY)
+# Choose a model
+allium run "..."                               # managed, via co auth
+allium run --model gemini-3.8-flash "..."      # your own provider key
+allium run --model ollama/qwen3 "..."          # local, via Ollama
 
-allium exec -- make test                                    # run a command yourself (changes stay staged)
-allium exec --net pypi.org --net files.pythonhosted.org -- pip download six
+# Run commands yourself
+allium exec -- make test
 
-allium discard                                              # drop the staged changes
-allium log --verify                                         # check the journal
+# Allow network access for one command
+allium exec \
+  --net pypi.org \
+  --net files.pythonhosted.org \
+  -- pip download six
+
+# Drop staged changes, check the journal
+allium discard
+allium log --verify
 ```
 
-Provider keys are read from the environment or from `~/.co/keys.env`.
+Provider keys (`OPENAI_API_KEY`, `GEMINI_API_KEY`, ...) are read from the environment or from `~/.co/keys.env`.
 
 Let a supervising agent drive the worker over ConnectOnion. It can approve what its grant allows, but only you can
 apply changes unless you grant it `apply`:
@@ -94,7 +102,7 @@ may_grant = ["net:pypi.org", "net:files.pythonhosted.org"]
 
 Allium uses Linux isolation primitives and shares the host kernel. Paths you share with `--ro` and network
 destinations you approve extend the sandbox's trust boundary, and anything the sandbox can read, including your
-repository, can reach the model provider.
+repository, can reach the model provider. A local model keeps it on your machine.
 
 See the [security model](https://github.com/dprakosa/allium/blob/main/docs/security.md) for the threat model, isolation guarantees and known limitations. Report
 vulnerabilities as described in [SECURITY.md](https://github.com/dprakosa/allium/blob/main/SECURITY.md).
