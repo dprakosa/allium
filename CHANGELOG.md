@@ -19,6 +19,7 @@ All notable changes to this project are documented here. The format follows
 - `allium run` renders the agent's report as Markdown; long commands and output fit the terminal, and
   multi-line commands show their first line and a line count.
 - The README demo is a real `allium run` with a live model.
+- CI (GitHub Actions): `make check` on Python 3.12 and 3.13 for every push and pull request.
 
 ## [0.2.0] - 2026-11-29
 
