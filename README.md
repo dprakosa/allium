@@ -1,7 +1,5 @@
 # Allium
 
-A sandbox for autonomous coding agents.
-
 [![CI](https://github.com/dprakosa/allium/actions/workflows/ci.yml/badge.svg)](https://github.com/dprakosa/allium/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/allium-sandbox)](https://pypi.org/project/allium-sandbox/)
 ![License](https://img.shields.io/badge/license-Apache--2.0-green)
@@ -18,14 +16,12 @@ set.</sub>
 ## Features
 
 - **Staged execution**: edit, build and test without touching your working tree.
-- **Isolation**: bubblewrap, seccomp and cgroups.
+- **Isolation**: restricted filesystem and process access.
 - **Network approvals**: denied by default, allowed per command and host.
-- **Delegated supervision**: scoped approvals from humans or other agents.
-- **Audit trail**: hash-chained records of execution and approvals.
+- **Delegated supervision**: scoped human and agent approvals via [OIP-0001](https://open-interaction-protocol.vercel.app/proposal).
+- **Audit trail**: hash-chained records of commands, approvals and changes.
 
-Built on [ConnectOnion](https://github.com/openonion/connectonion), with remote supervision through the
-[OIP-0001](https://open-interaction-protocol.vercel.app/proposal) interaction model. See the
-[integration documentation](https://github.com/dprakosa/allium/blob/main/docs/connectonion.md).
+Built on [ConnectOnion](https://github.com/openonion/connectonion).
 
 ## Requirements
 
