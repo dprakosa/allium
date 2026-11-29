@@ -17,14 +17,11 @@ set.</sub>
 
 ## Features
 
-- **Staged execution**: agents edit, build and test in an isolated copy of your repository. Review changes before
-  applying them.
-- **Process isolation**: Linux sandboxing through bubblewrap, seccomp and cgroups, with restricted filesystem and
-  process access.
-- **Controlled network access**: outbound connections are denied by default and mediated by host-scoped approvals.
-- **Delegated supervision**: humans and other agents can supervise sessions within explicitly configured grants.
-- **Auditable execution**: a hash-chained journal records commands, approvals, network connections and applied
-  changes.
+- **Staged execution**: edit, build and test without touching your working tree.
+- **Isolation**: bubblewrap, seccomp and cgroups.
+- **Network approvals**: denied by default, allowed per command and host.
+- **Delegated supervision**: scoped approvals from humans or other agents.
+- **Audit trail**: hash-chained records of execution and approvals.
 
 Built on [ConnectOnion](https://github.com/openonion/connectonion), with remote supervision through the OIP-0001
 interaction model. See the [integration documentation](docs/connectonion.md).
