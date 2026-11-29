@@ -17,8 +17,8 @@ jobs:
       matrix:
         python: ["3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
       - run: uv sync --locked --python ${{ matrix.python }} --extra dev
       # Tests marked `sandbox` need user namespaces and a systemd user session; they run locally (`make test`).
       - run: make check

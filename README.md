@@ -3,7 +3,7 @@
 A sandbox for autonomous coding agents.
 
 [![CI](https://github.com/dprakosa/allium/actions/workflows/ci.yml/badge.svg)](https://github.com/dprakosa/allium/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/python-3.12%2B-blue)
+[![PyPI](https://img.shields.io/pypi/v/allium-sandbox)](https://pypi.org/project/allium-sandbox/)
 ![License](https://img.shields.io/badge/license-Apache--2.0-green)
 ![Platform](https://img.shields.io/badge/platform-Linux-lightgrey)
 
