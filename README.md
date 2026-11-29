@@ -33,7 +33,8 @@ Built on [ConnectOnion](https://github.com/openonion/connectonion), with remote 
 - bubblewrap ≥ 0.11 and libseccomp
 - Python ≥ 3.12
 
-On Debian or Ubuntu, `sudo apt install bubblewrap`. On Fedora, `sudo dnf install bubblewrap`.
+`sudo apt install bubblewrap` (Ubuntu 25.04+, Debian 13+) or `sudo dnf install bubblewrap` (Fedora 43+). Older
+releases ship a bubblewrap without overlay mounts.
 
 ## Quickstart
 

@@ -21,7 +21,7 @@ network access is needed.
 - Start subprocesses only through `allium.hostcmd`; never run git or repository-controlled programs outside the
   sandbox.
 - Update user-facing documentation and `CHANGELOG.md` when behavior changes.
-- `make check` must pass; CI runs it on every push and pull request.
+- `make check` must pass. CI runs it and the sandbox tests (`make test-sandbox`) on every push and pull request.
 
 ## Releases
 

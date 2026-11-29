@@ -10,6 +10,11 @@ All notable changes to this project are documented here. The format follows
 
 - A missing provider key (e.g. `OPENAI_API_KEY`) is a clear error naming where to put it, not a traceback.
 - The quickstart installs ConnectOnion's `co` command, which `co auth` needs.
+- The documented minimum is bubblewrap 0.11, the first release with overlay mounts (it said 0.8).
+
+### Changed
+
+- CI runs the sandbox tests (isolation, seccomp, cgroups, egress proxy) on a GitHub runner.
 
 ## [0.1.0] - 2026-11-29
 
