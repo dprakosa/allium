@@ -78,15 +78,15 @@ python examples/supervisor.py --allium 0x<address> "..."
 
 ```toml
 [sandbox]
-ro = ["~/.cargo"]          # extra read-only paths, e.g. toolchains
+ro = ["~/.cargo"]          # shared read-only
 path = ["~/.cargo/bin"]
 
 [limits]
 memory = "50%"             # of RAM, or e.g. "6G"
 timeout = 600              # seconds per command
 
-[participants.supervisor]  # who may join `allium serve`, and what they may grant
-address = "0x…"            # their ConnectOnion address
+[participants.supervisor]
+address = "0x…"
 may_grant = ["net:pypi.org", "net:files.pythonhosted.org"]
 ```
 
