@@ -50,8 +50,8 @@ def final(m) -> dict:
 def test_in_boundary_work_needs_no_approval_and_stays_staged(repo):
     asked = []
     llm = ScriptedLLM([
-        {"tool": "shell", "args": {"command": "python3 test_calc.py; echo rc=$?"}},
-        {"tool": "shell", "args": {"command": "sed -i 's/a - b/a + b/' calc.py && python3 test_calc.py && echo PASS"}},
+        {"tool": "shell", "args": {"command": "python3 -B test_calc.py; echo rc=$?"}},
+        {"tool": "shell", "args": {"command": "sed -i 's/a - b/a + b/' calc.py && python3 -B test_calc.py && echo PASS"}},
         final,
     ])
     r = execute(repo, "make the test pass", llm, Profile(timeout=60), RunUI(approve=lambda e: asked.append(e) or {}))
@@ -238,7 +238,7 @@ def test_the_run_command_end_to_end_non_interactively(repo, monkeypatch, capsys)
 
     llm = ScriptedLLM([
         {"tool": "shell", "args": {"command": "pip install pytest", "network": ["pypi.org"], "reason": "tests"}},
-        {"tool": "shell", "args": {"command": "sed -i 's/a - b/a + b/' calc.py && python3 test_calc.py && echo OK"}},
+        {"tool": "shell", "args": {"command": "sed -i 's/a - b/a + b/' calc.py && python3 -B test_calc.py && echo OK"}},
         lambda m: {"final": "Fixed add(): it subtracted. " + last_tool_result(m)[-20:]},
     ])
     monkeypatch.setattr(allium.agent, "make_llm", lambda model: llm)

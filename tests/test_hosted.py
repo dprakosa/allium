@@ -26,7 +26,7 @@ from .conftest import make_repo
 
 pytestmark = pytest.mark.sandbox
 NO_RELAY = "ws://127.0.0.1:9"
-FIX = "sed -i 's/a - b/a + b/' calc.py && python3 test_calc.py && echo PASS"
+FIX = "sed -i 's/a - b/a + b/' calc.py && python3 -B test_calc.py && echo PASS"
 
 
 def free_port() -> int:
