@@ -1,21 +1,30 @@
 # Architecture
 
 ```
- operator (terminal)                         ConnectOnion
-        │  task, approvals, Ctrl-C           ┌──────────────┐
-        ▼                                    │ Agent loop   │◀── model provider
- ┌──────────────────────── allium (controller, your user) ───┴──────────────┴────────────────┐
- │  session ── authz (grants, decisions) ── journal (hash-chained)                           │
- │     │            │                                                                         │
- │     │       egress proxy ◀──────────────┐                                                  │
- │     ▼                                    │ HTTP(S)_PROXY                                   │
- │  sandbox lifecycle (systemd slice, bwrap, launcher)                                        │
- └─────┼────────────────────────────────────┼─────────────────────────────────────────────────┘
-       ▼                                    │
- ┌──────────── sandbox (untrusted) ─────────┴─────┐
- │ shell / read_file commands, their children     │      real workspace (read-only lower layer)
- │ workspace overlay ──▶ staged upper layer       │──────▶ changes only via `allium apply DIGEST`
- └────────────────────────────────────────────────┘
+ operator (terminal)                   remote participants (allium serve)
+ task, approvals, Ctrl-C, apply        over ConnectOnion, within their grants
+           │                                     │
+           ▼                                     ▼
+┌─ allium: the trusted controller, running as you ───────────────────────────┐
+│                                                                            │
+│  ConnectOnion agent loop ──────────────────────────────────────────────────┼──▶ model provider
+│      │  tools: shell, read_file                                            │
+│      ▼                                                                     │
+│  session ── authz (grants, decisions) ── journal (hash-chained)            │
+│      │                                                                     │
+│      ├── sandbox lifecycle (systemd scope, bubblewrap, seccomp)            │
+│      └── egress proxy ─────────────────────────────────────────────────────┼──▶ approved public hosts
+│                                                                            │
+└───────┬─────────────────────────────────────▲──────────────────────────────┘
+        │ commands                            │ HTTP(S)_PROXY, the only way out
+        ▼                                     │
+┌─ sandbox: untrusted ────────────────────────┴──────────────────────────────┐
+│  commands and their child processes                                        │
+│  workspace overlay: every write lands in the staged upper layer            │
+└─────────────────────────────────────┬──────────────────────────────────────┘
+                                      │ allium diff, then allium apply DIGEST
+                                      ▼
+                     your workspace (the overlay's read-only lower layer)
 ```
 
 ## Modules
