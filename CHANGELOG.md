@@ -6,38 +6,31 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### Added
+## [0.1.0] - 2026-11-29
 
-- `allium run` shows grants and blocked connections as they happen, from the journal, like `allium serve`.
-- Decisions in the journal record the requested capabilities.
-- OpenAI `gpt-6` models work with tools (`reasoning_effort` is sent as `none`, as the endpoint requires).
-
-### Changed
-
-- Terser CLI output: explanatory hints removed; hosts, digests and exit codes are coloured; repeated lines are
-  shown once.
-- `allium run` renders the agent's report as Markdown; long commands and output fit the terminal, and
-  multi-line commands show their first line and a line count.
-- The README demo is a real `allium run` with a live model.
-- CI (GitHub Actions): `make check` on Python 3.12 and 3.13 for every push and pull request.
-
-## [0.2.0] - 2026-11-29
+First release.
 
 ### Added
 
-- `allium run`: a ConnectOnion worker agent that works in the sandbox and asks before using the network.
+- `allium run`: a ConnectOnion worker agent that works in the sandbox and asks before using the network. Grants and
+  blocked connections are shown as they happen, and the agent's report is rendered as Markdown.
 - `allium exec`, `diff`, `apply`, `discard`: sandboxed commands on a staged copy of the repository; changes are
   applied only as the exact reviewed change set.
 - Egress proxy with per-command, per-host grants.
 - Capability grants checked against local policy.
 - `allium serve`: remote ConnectOnion participants (configured by address) drive the worker; their approvals take
-  effect only within their grants, and applying needs the `apply` grant. `examples/supervisor.py` is a complete
-  supervising participant; `examples/demo` is a demo repository for the whole workflow.
+  effect only within their grants, and applying needs the `apply` grant. The journal is shown live, with
+  participants by name. `examples/supervisor.py` is a complete supervising participant; `examples/demo` is a demo
+  repository for the whole workflow.
 - `allium log`: hash-chained journal with verification; `--verify` prints the head hash to keep.
 - `allium doctor`: prerequisite checks and cleanup.
-- Models: ConnectOnion's `co/` models, or Gemini and Gemma with a Google AI Studio key; rate limits are waited out.
-- One terminal style across commands; `allium serve` shows the journal live, with participants by name.
+- Models: ConnectOnion's `co/` models, OpenAI models with `OPENAI_API_KEY`, and Gemini and Gemma with
+  `GEMINI_API_KEY`; provider rate limits are waited out.
+- One terminal style across commands: status lines, colour by outcome, output that fits the terminal.
 - `allium --version`.
+- Distributed as `allium-sandbox` (the `allium` and `allium-cli` names on PyPI belong to unrelated projects); the
+  command is `allium`.
+- CI: `make check` on Python 3.12 and 3.13 for every push and pull request.
 
 ### Security
 
@@ -47,15 +40,10 @@ All notable changes to this project are documented here. The format follows
   executables, outward symlinks, bare-repository shapes); remote participants receive the same list.
 - Git metadata at any depth (nested `.git` directories and gitfiles) is never part of a change set.
 - Allium's state, configuration and host key are protected wherever `XDG_*` puts them.
-- The egress proxy checks IPv4 addresses embedded in NAT64 addresses, and refuses malformed hostnames cleanly.
+- The egress proxy refuses IP literals, internal addresses (including IPv4 embedded in NAT64 addresses) and
+  malformed hostnames.
 - `open_by_handle_at` is denied in the sandbox.
-- Multi-line commands cannot fake lines of the approval prompt.
+- The approval prompt cannot be faked by multi-line commands.
 
-### Changed
-
-- The Python distribution is named `allium-sandbox` to avoid the unrelated `allium` and `allium-cli` projects on
-  PyPI. The import package and executable remain `allium`.
-- Renamed from ShellGuard and rewritten.
-
-[Unreleased]: https://github.com/dprakosa/allium/compare/v0.2.0...main
-[0.2.0]: https://github.com/dprakosa/allium/releases/tag/v0.2.0
+[Unreleased]: https://github.com/dprakosa/allium/compare/v0.1.0...main
+[0.1.0]: https://github.com/dprakosa/allium/releases/tag/v0.1.0
