@@ -19,8 +19,8 @@ set.</sub>
 
 - **Staged execution**: agents edit, build and test in an isolated copy of your repository. Review changes before
   applying them.
-- **Process isolation**: Linux sandboxing through bubblewrap, seccomp and cgroups; restricted filesystem and process
-  access.
+- **Process isolation**: Linux sandboxing through bubblewrap, seccomp and cgroups, with restricted filesystem and
+  process access.
 - **Controlled network access**: outbound connections are denied by default and mediated by host-scoped approvals.
 - **Delegated supervision**: humans and other agents can supervise sessions within explicitly configured grants.
 - **Auditable execution**: a hash-chained journal records commands, approvals, network connections and applied
@@ -44,23 +44,21 @@ allium doctor
 cd your-project
 allium run "make the failing tests pass"
 
-allium diff                    # review the change set; prints its digest
-allium apply <digest>          # apply exactly that change set
+allium diff                    # review the changes and print their digest
+allium apply <digest>          # apply them
 ```
 
 ## Usage
 
 ```bash
-allium run "make the failing tests pass"                    # ConnectOnion models (co auth)
+allium run "..."                                            # ConnectOnion models (co auth)
 allium run --model gpt-6-luna "..."                         # OpenAI (OPENAI_API_KEY)
 allium run --model gemma-4-26b-a4b-it "..."                 # Google AI Studio (GEMINI_API_KEY)
 
-allium exec -- make test                                    # run a command yourself; changes stay staged
+allium exec -- make test                                    # run a command yourself (changes stay staged)
 allium exec --net pypi.org --net files.pythonhosted.org -- pip download six
 
-allium diff                                                 # review the staged changes
-allium apply <digest>                                       # apply exactly what you reviewed
-allium discard                                              # or throw it away
+allium discard                                              # drop the staged changes
 allium log --verify                                         # check the journal
 ```
 
@@ -69,7 +67,7 @@ apply changes unless you grant it `apply`:
 
 ```bash
 allium serve                                                # prints its ConnectOnion address
-python examples/supervisor.py --allium 0x<address> "make the failing tests pass"
+python examples/supervisor.py --allium 0x<address> "..."
 ```
 
 [examples/](examples/README.md) has a demo repository that walks through both.
