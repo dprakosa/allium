@@ -35,7 +35,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["hypothesis>=6.170", "pytest>=8", "ruff==0.17.6"]
+dev = ["hypothesis>=6.170", "pytest>=8", "ruff==0.17.8"]
 
 [project.urls]
 Homepage = "https://github.com/dprakosa/allium"
