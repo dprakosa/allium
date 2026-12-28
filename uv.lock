@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14'",
@@ -27,7 +27,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "connectonion", specifier = "==1.9.6" },
+    { name = "connectonion", specifier = "==1.9.8.post1" },
     { name = "dulwich", specifier = ">=1.2" },
     { name = "h11", specifier = ">=0.16" },
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.170" },
@@ -356,7 +356,7 @@ wheels = [
 
 [[package]]
 name = "connectonion"
-version = "1.9.6"
+version = "1.9.8.post1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anthropic" },
@@ -386,6 +386,7 @@ dependencies = [
     { name = "python-docx" },
     { name = "python-dotenv" },
     { name = "python-pptx" },
+    { name = "python-socks" },
     { name = "pyyaml" },
     { name = "qrcode" },
     { name = "questionary" },
@@ -402,9 +403,9 @@ dependencies = [
     { name = "websockets" },
     { name = "zstandard" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7a/e5/128fd43a5a327877a895ff3b06f00592dbeaab362658b9f3c26f29a3d6a1/connectonion-1.9.6.tar.gz", hash = "sha256:794b925e431e72651aac39df38dcdbae133ec8c6d92584969abbd7114bd3cfbf", size = 21599086, upload-time = "2026-11-22T02:31:54.866Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/51/46/a52135ad310b94beb97a4275a38d9b84a996ac2a38a18a4c10d0047834f3/connectonion-1.9.8.post1.tar.gz", hash = "sha256:c80d8f3b08a77e76fb100cf8de7d3160f6d75d34b15d7e2df3d72cf854b7473e", size = 23105861, upload-time = "2026-12-25T10:28:38.23Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ff/ba/af9f8c407bd8d9a8619e8716e05512982f9a9f02c5b70dd1ed2d03227fab/connectonion-1.9.6-py3-none-any.whl", hash = "sha256:7982fe478c39816def0be14ecf56a06ae5ab13308a761a4ffe3047853aa263aa", size = 23127401, upload-time = "2026-11-22T02:31:51.542Z" },
+    { url = "https://files.pythonhosted.org/packages/ff/05/a0667625f701ebdadfe9aee7ab0bb7b84c3fa5fd3e4ec2d2045b63c21ab0/connectonion-1.9.8.post1-py3-none-any.whl", hash = "sha256:f1b0378236ca1efecc0d5dd412c7fd398321a89bad52e84432f1a476ecb586e2", size = 24817991, upload-time = "2026-12-25T10:28:35.391Z" },
 ]
 
 [[package]]
@@ -1670,6 +1671,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/52/a9/0c0db8d37b2b8a645666f7fd8accea4c6224e013c42b1d5c17c93590cd06/python_pptx-1.0.2.tar.gz", hash = "sha256:479a8af0eaf0f0d76b6f00b0887732874ad2e3188230315290cd1f9dd9cc7095", size = 10109297, upload-time = "2024-08-07T17:33:37.772Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/python_pptx-1.0.2-py3-none-any.whl", hash = "sha256:160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba", size = 472788, upload-time = "2024-08-07T17:33:28.192Z" },
+]
+
+[[package]]
+name = "python-socks"
+version = "3.2.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/95/c6/4036f0b1bbcbd2bb863dbc82bc1b48c304553f070cc067cdeb797268af6c/python_socks-3.2.2.tar.gz", hash = "sha256:307cca18f0b464cdc48341578e521832c4878690a6f87b82dfad7bad7474b78f", size = 42017, upload-time = "2026-11-18T14:27:07.352Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/74/8a/992a5afb92ceec69d29b6b04016e5cad1b119cbe9284b2ffbf42cd4a748d/python_socks-3.2.2-py3-none-any.whl", hash = "sha256:e0d464617bc24fb9511cf668ce67ea87efdcfec19d60ac149ad301065058f443", size = 49613, upload-time = "2026-11-18T14:27:06.069Z" },
 ]
 
 [[package]]

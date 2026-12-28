@@ -26,7 +26,7 @@ classifiers = [
     "Topic :: Software Development",
 ]
 dependencies = [
-    "connectonion==1.9.6",
+    "connectonion==1.9.8.post1",
     "dulwich>=1.2",
     "h11>=0.16",
     "idna>=3.10",
